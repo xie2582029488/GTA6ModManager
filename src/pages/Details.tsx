@@ -167,7 +167,7 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
       if (votes[uid] === v) delete votes[uid];
       else votes[uid] = v;
       s.setBoot(await api.saveSettings({ ...set, healthVotes: votes }));
-    }, t("Saved"));
+    }, t("Saved on this PC"));
   const words = listed?.runners ?? here?.runners;
   const repo = mod?.repo;
   /** Its page lists versions, but only a person may download there. */
@@ -422,7 +422,7 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
           <p className="soft">{t("Kept on this PC only and used for the 稳定 / 实验 label.")}</p>
           <div className="row health-vote">
             {([["stable", t("Runs stable")], ["slow", t("Lower FPS")], ["crash", t("Crashed")]] as const).map(([v, label]) => (
-              <Button key={v} kind={vote === v ? "main" : "quiet"} onClick={() => voteHealth(v)}>
+              <Button key={v} kind={vote === v ? "main" : "plain"} onClick={() => voteHealth(v)}>
                 {label}
               </Button>
             ))}

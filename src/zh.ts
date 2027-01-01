@@ -2590,6 +2590,7 @@ export const zh: Record<string, string> = {
   "Failed: {name}": "失败：{name}",
   "Exit code: {code}": "退出码：{code}",
   "No output.": "没有输出。",
+  "Saved on this PC": "已保存到本机",
   "Stable": "稳定",
   "Experimental": "实验",
   "{name} was updated to {now}. The old version is backed up.": "{name} 已更新到 {now}，旧版本已备份。",

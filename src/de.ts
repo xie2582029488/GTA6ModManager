@@ -2583,6 +2583,7 @@ export const de: Record<string, string> = {
   "Failed: {name}": "Fehlgeschlagen: {name}",
   "Exit code: {code}": "Exit-Code: {code}",
   "No output.": "Keine Ausgabe.",
+  "Saved on this PC": "Auf diesem PC gespeichert",
   "Stable": "Stabil",
   "Experimental": "Experimentell",
   "{name} was updated to {now}. The old version is backed up.": "{name} wurde auf {now} aktualisiert. Die alte Version wurde gesichert.",

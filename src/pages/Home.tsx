@@ -304,7 +304,7 @@ export function Home() {
               {runner ? t("Discover mods") : t("Set up a runner")}
             </Button>
             {runner && !runner.custom && (
-              <Button kind="quiet" icon={<ShieldCheck size={15} />} onClick={s.preflight}>
+              <Button kind="plain" icon={<ShieldCheck size={15} />} onClick={s.preflight}>
                 {t("Startup check")}
               </Button>
             )}
