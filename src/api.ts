@@ -159,6 +159,13 @@ export type Settings = {
   aiModel?: string;
   /** Community health summary JSON address. */
   communityHealthUrl?: string;
+  /** Baidu's official free translation API AppID and key (fanyi-api.baidu.com). */
+  baiduAppId?: string;
+  baiduApiKey?: string;
+  /** Optional VirusTotal API key for SHA-256 lookups (no file uploads). */
+  virusTotalKey?: string;
+  /** Optional mirror for the community modpack server (workers.dev is blocked in some networks). */
+  modpacksServer?: string;
 };
 /** A runner set up in Palm. The current one comes first. */
 export type RunnerTarget = {
@@ -289,7 +296,8 @@ export type Translation = { text: string; engine: string };
 /** An AI client whose MCP settings this program can write into with one click. */
 export type McpClient = { id: string; name: string; path: string; installed: boolean; exists: boolean; connected: boolean; /** Found on the PC but connected by pasting the JSON by hand, like Doubao. */ manual?: boolean };
 /** How fast one live translator answered the probe, for the engine list. */
-export type Probe = { id: string; name: string; ms: number; ok: boolean };
+export type Probe = { id: string; name: string; ms: number; ok: boolean; note?: string };
+export type VirusTotal = { state: "clean" | "suspect" | "unknown" | "error"; malicious: number; suspicious: number; undetected: number; harmless: number; total: number; message?: string | null };
 export type Item = {
   id: string;
   info: ModInfo;
@@ -303,6 +311,14 @@ export type Item = {
   error: string | null;
   speed: number;
   added: string;
+  /** SHA-256 of the file as it actually arrived. */
+  actualSha256?: string | null;
+  /** "match" | "unpublished" | "mismatch". */
+  hashCheck?: string | null;
+  /** Windows Defender result: "clean" | "threat" | "unavailable". */
+  scan?: string | null;
+  threat?: string | null;
+  virustotal?: VirusTotal | null;
 };
 export type Slot = "native" | "plugin" | "script";
 export type PlannedFile = { src: string; root: string; rel: string; size: number; slot: Slot | null; keepExisting: boolean };
@@ -500,7 +516,7 @@ export const api = {
   presetShare: (name: string) => invoke<string>("preset_share", { name }),
   presetImport: (code: string) => invoke<PresetInfo>("preset_import", { code }),
   preflight: () => invoke<Preflight>("preflight"),
-  packsList: (q: string, runner: string, intensity: string, sort: string, page: number) => invoke<{ packs: Pack[]; more: boolean; total: number }>("packs_list", { q, runner, intensity, sort, page }),
+  packsList: (q: string, runner: string, intensity: string, sort: string, page: number) => invoke<{ packs: Pack[]; more: boolean; total: number; snapshot?: boolean }>("packs_list", { q, runner, intensity, sort, page }),
   stars: () => invoke<Stars>("stars"),
   starsMine: () => invoke<Stars>("stars_mine"),
   /** Give a mod or a modpack a star, or take it back. Returns how many it has now. */
@@ -575,6 +591,8 @@ export const api = {
   downloads: () => invoke<Item[]>("list_downloads"),
   downloadAction: (id: string, action: "start" | "pause" | "cancel" | "clear" | "clear-files") =>
     invoke<void>("download_action", { id, action }),
+  /** SHA-256 + Windows Defender scan (+ optional VirusTotal hash lookup) of a finished download. */
+  downloadVerify: (id: string) => invoke<Item>("download_verify", { id }),
   prepare: (from: From) => invoke<Review>("prepare", { from }),
   /** Without `leftOut`, the folders to leave out stay as they are. */
   choose: (token: string, variant: string | null, place: Place, replaceGame: boolean | null, leftOut?: string[], add?: boolean) => invoke<Review>("choose", { token, variant, place, replaceGame, leftOut, add }),

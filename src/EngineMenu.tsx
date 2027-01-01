@@ -13,6 +13,14 @@ const ENGINES: [string, string][] = [
   ["youdao", "有道"],
   ["mymemory", "MyMemory"],
   ["google", "Google"],
+  ["sogou", "搜狗翻译"],
+  ["baidu", "百度翻译"],
+  ["alibaba", "阿里翻译"],
+  ["iciba", "金山爱词霸"],
+  ["iflyrec", "讯飞翻译"],
+  ["reverso", "Reverso"],
+  ["itranslate", "iTranslate"],
+  ["lingvanex", "Lingvanex"],
 ];
 
 const nameOf = (id: string) => (id === "auto" ? t("Auto") : ENGINES.find((e) => e[0] === id)?.[1] ?? id);
@@ -125,8 +133,8 @@ export function EngineMenu() {
                     <span className="engine-name">
                       <b>{name}</b>
                     </span>
-                    <span className={p && !p.ok ? "engine-ms bad" : "engine-ms"}>
-                      {probes === null ? t("Measuring…") : !p || !p.ok ? t("No answer") : t("{s} s to answer", { s: (p.ms / 1000).toFixed(2) })}
+                    <span className={p && (!p.ok || p.note) ? "engine-ms bad" : "engine-ms"}>
+                      {probes === null ? t("Measuring…") : p?.note ? p.note : !p || !p.ok ? t("No answer") : t("{s} s to answer", { s: (p.ms / 1000).toFixed(2) })}
                     </span>
                   </button>
                 </li>

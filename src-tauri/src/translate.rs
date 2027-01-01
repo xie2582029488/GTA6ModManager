@@ -1,5 +1,7 @@
 //! Live machine translation of what mod authors write, with several free web translators tried
-//! one after another until one answers: Bing first, then Caiyun, Youdao and MyMemory.
+//! one after another until one answers: Bing, Caiyun, Youdao, MyMemory and Google, plus free
+//! Chinese services (Sogou, Alibaba, Iciba, Iflyrec, Baidu with a free key) and Reverso,
+//! iTranslate and Lingvanex.
 //!
 //! Text is cut into pieces small enough for the translators, and the pieces a translator would
 //! spoil — code blocks, inline code, links, HTML tags — are hidden behind plain tokens and put
@@ -15,8 +17,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use aes::{
+    Aes128,
+    cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit},
+};
 use anyhow::{Context, Result, bail, ensure};
+use base64::Engine as _;
 use futures_util::{StreamExt, TryStreamExt};
+use md5::{Digest as Md5Digest, Md5};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -32,9 +40,29 @@ const PIECE: usize = 1200;
 /// each its own piece: sending several side by side is what makes it quick.
 const BOTH: usize = 8;
 /// The translators, in the order they are tried when nothing is known about their speed yet.
-const ENGINES: usize = 6;
-const NAMES: [&str; ENGINES] = ["Bing", "Bing 全球", "彩云小译", "有道", "MyMemory", "Google"];
-const IDS: [&str; ENGINES] = ["bing", "bing_global", "caiyun", "youdao", "mymemory", "google"];
+const ENGINES: usize = 14;
+const NAMES: [&str; ENGINES] = ["Bing", "Bing 全球", "彩云小译", "有道", "MyMemory", "Google", "搜狗翻译", "百度翻译", "阿里翻译", "金山爱词霸", "讯飞翻译", "Reverso", "iTranslate", "Lingvanex"];
+const IDS: [&str; ENGINES] = ["bing", "bing_global", "caiyun", "youdao", "mymemory", "google", "sogou", "baidu", "alibaba", "iciba", "iflyrec", "reverso", "itranslate", "lingvanex"];
+
+/// Baidu's official free translation API needs an AppID and key from fanyi-api.baidu.com; the user
+/// enters them in Settings → Translation centre. Empty until configured.
+static BAIDU: LazyLock<Mutex<(String, String)>> = LazyLock::new(|| Mutex::new((String::new(), String::new())));
+/// Baidu's free quota allows about one request a second, so calls wait their turn.
+static BAIDU_GATE: LazyLock<tokio::sync::Mutex<Option<Instant>>> = LazyLock::new(|| tokio::sync::Mutex::new(None));
+
+/// Apply the Baidu AppID and key from the saved settings.
+pub fn configure_baidu(app_id: &str, key: &str) {
+    *BAIDU.lock().unwrap_or_else(|e| e.into_inner()) = (app_id.trim().to_string(), key.trim().to_string());
+    // Let auto mode try it again now that it may be configured.
+    if let Some(i) = IDS.iter().position(|x| *x == "baidu") {
+        SPEED[i].store(0, Ordering::Relaxed);
+    }
+}
+
+fn baidu_ready() -> bool {
+    let g = BAIDU.lock().unwrap_or_else(|e| e.into_inner());
+    !g.0.is_empty() && !g.1.is_empty()
+}
 /// How long each translator took to answer its last request, in milliseconds. 0: not measured yet;
 /// `FAILED`: it did not answer. Auto mode picks the fastest that answered.
 static SPEED: [AtomicU64; ENGINES] = [const { AtomicU64::new(0) }; ENGINES];
@@ -76,7 +104,7 @@ fn try_order(chosen: Option<usize>) -> Vec<usize> {
 /// Not answering because the input is too long or shaped wrong says nothing about its speed.
 fn slow_blame(e: &anyhow::Error) -> bool {
     let m = format!("{e:#}");
-    !(m.contains("Too long") || m.contains("joins lines") || m.contains("set up for Chinese"))
+    !(m.contains("Too long") || m.contains("joins lines") || m.contains("set up for Chinese") || m.contains("only takes English") || m.contains("needs a free Baidu"))
 }
 /// How long a Bing page's token is used before a fresh one is fetched.
 const SESSION_FOR: u64 = 40 * 60;
@@ -727,6 +755,371 @@ async fn mymemory(client: &reqwest::Client, text: &str, to: &str) -> Result<Stri
     Ok(out)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Free web translators added in 0.9.1: Sogou, Alibaba, Iciba, Iflyrec, Reverso, iTranslate,
+// Lingvanex and Baidu (official free API, needs a free AppID and key).
+
+fn md5_hex(s: &str) -> String {
+    hex::encode(Md5::digest(s.as_bytes()))
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn pseudo_uuid() -> String {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    format!("{:08x}-{:04x}-4{:03x}-a{:03x}-{:012x}", (t & 0xffff_ffff) as u32, ((t >> 32) & 0xffff) as u16, (n & 0xfff) as u16, ((n >> 12) & 0xfff) as u16, ((t >> 16) ^ n) & 0xffff_ffff_ffff)
+}
+
+fn absorb_cookies(jar: &mut String, resp: &reqwest::Response) {
+    for v in resp.headers().get_all("set-cookie").iter().filter_map(|x| x.to_str().ok()) {
+        let Some(pair) = v.split(';').next().map(str::trim).filter(|p| p.contains('=')) else { continue };
+        let name = pair.split('=').next().unwrap_or("").trim();
+        let mut pairs: Vec<String> = jar.split("; ").filter(|p| !p.is_empty() && p.split('=').next() != Some(name)).map(str::to_string).collect();
+        pairs.push(pair.to_string());
+        *jar = pairs.join("; ");
+    }
+}
+
+/// Reverso and Lingvanex need an explicit source language; only hand them text that looks English
+/// (French, German and Spanish accents are left to the engines that detect the language themselves).
+fn looks_english(text: &str) -> bool {
+    !text.chars().any(|c| matches!(c, 'à' | 'â' | 'ä' | 'é' | 'è' | 'ê' | 'ë' | 'î' | 'ï' | 'ô' | 'ö' | 'ù' | 'û' | 'ü' | 'ç' | 'ñ' | 'ß' | 'œ' | 'æ' | 'å' | 'ø' | 'ã' | 'õ' | 'á' | 'í' | 'ó' | 'ú'))
+}
+
+fn aes_ecb_encrypt_b64(key: &[u8; 16], data: &[u8]) -> String {
+    let k = Array::from(*key);
+    let cipher = Aes128::new(&k);
+    let mut buf = data.to_vec();
+    let pad = 16 - (buf.len() % 16);
+    buf.extend(std::iter::repeat_n(pad as u8, pad));
+    for chunk in buf.chunks_exact_mut(16) {
+        let mut block = Array::from(<[u8; 16]>::try_from(&chunk[..]).expect("16 bytes"));
+        cipher.encrypt_block(&mut block);
+        chunk.copy_from_slice(&block[..]);
+    }
+    base64::engine::general_purpose::STANDARD.encode(buf)
+}
+
+fn aes_ecb_decrypt_b64(key: &[u8; 16], text: &str) -> Result<Vec<u8>> {
+    let k = Array::from(*key);
+    let cipher = Aes128::new(&k);
+    let data = base64::engine::general_purpose::STANDARD.decode(text.trim()).context("Iciba sent bad base64")?;
+    ensure!(!data.is_empty() && data.len() % 16 == 0, "Iciba sent bad data");
+    let mut out = Vec::with_capacity(data.len());
+    for chunk in data.chunks_exact(16) {
+        let mut block = Array::from(<[u8; 16]>::try_from(chunk).expect("16 bytes"));
+        cipher.decrypt_block(&mut block);
+        out.extend_from_slice(&block[..]);
+    }
+    let pad = *out.last().unwrap_or(&0) as usize;
+    ensure!((1..=16).contains(&pad) && out.len() >= pad, "Iciba sent bad padding");
+    out.truncate(out.len() - pad);
+    Ok(out)
+}
+
+/// Sogou: one page visit for the cookies, then a signed form post.
+async fn sogou(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    ensure!(to == "zh", "Sogou is set up for Chinese only");
+    ensure!(text.chars().count() <= 4000, "Too long for Sogou");
+    let page = client
+        .get("https://fanyi.sogou.com/text")
+        .header(reqwest::header::USER_AGENT, UA)
+        .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .context("Sogou did not answer")?;
+    ensure!(page.status().is_success(), "Sogou answered with error {}", page.status().as_u16());
+    let mut jar = String::new();
+    absorb_cookies(&mut jar, &page);
+    let _ = page.text().await;
+    let uid = pseudo_uuid();
+    let sign = md5_hex(&format!("autozh-CHS{}109984457", text));
+    let form = format!("from=auto&to=zh-CHS&text={}&uuid={}&s={}&client=pc&fr=browser_pc&needQc=1", enc(text), uid, sign);
+    let mut req = client
+        .post("https://fanyi.sogou.com/api/transpc/text/result")
+        .header(reqwest::header::USER_AGENT, UA)
+        .header("Accept", "*/*")
+        .header("Referer", "https://fanyi.sogou.com/text")
+        .header("Origin", "https://fanyi.sogou.com")
+        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .timeout(Duration::from_secs(20))
+        .body(form);
+    if !jar.is_empty() {
+        req = req.header("Cookie", jar);
+    }
+    let resp = req.send().await.context("Sogou did not answer")?;
+    ensure!(resp.status().is_success(), "Sogou answered with error {}", resp.status().as_u16());
+    let v: Value = resp.json().await.context("Sogou sent no JSON")?;
+    let code = v["data"]["translate"]["errorCode"].as_str().unwrap_or("0");
+    let out = v["data"]["translate"]["dit"].as_str().unwrap_or_default().trim();
+    ensure!(code == "0" && !out.is_empty(), "Sogou sent nothing");
+    Ok(out.to_string())
+}
+
+/// Baidu: the official free general translation API (fanyi-api.baidu.com). Needs the user's free
+/// AppID and key from the Baidu translation open platform, entered in Settings → Translation centre.
+async fn baidu(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    ensure!(to == "zh", "Baidu is set up for Chinese only");
+    ensure!(text.chars().count() <= 1800, "Too long for Baidu");
+    let (appid, key) = BAIDU.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    ensure!(!appid.is_empty() && !key.is_empty(), "Baidu needs a free AppID and key from fanyi-api.baidu.com (Settings → Translation centre)");
+    {
+        let mut gate = BAIDU_GATE.lock().await;
+        if let Some(t) = *gate {
+            let min = Duration::from_millis(1100);
+            if t.elapsed() < min {
+                tokio::time::sleep(min - t.elapsed()).await;
+            }
+        }
+        *gate = Some(Instant::now());
+    }
+    static SALT: AtomicU64 = AtomicU64::new(0);
+    let salt = format!("{}{}", now_ms(), SALT.fetch_add(1, Ordering::Relaxed));
+    let sign = md5_hex(&format!("{appid}{text}{salt}{key}"));
+    let url = format!("https://fanyi-api.baidu.com/api/trans/vip/translate?q={}&from=auto&to=zh&appid={}&salt={salt}&sign={sign}", enc(text), enc(&appid));
+    let resp = client.get(&url).header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(20)).send().await.context("Baidu did not answer")?;
+    ensure!(resp.status().is_success(), "Baidu answered with error {}", resp.status().as_u16());
+    let v: Value = resp.json().await.context("Baidu sent no JSON")?;
+    if let Some(code) = v["error_code"].as_str().filter(|c| *c != "52000") {
+        bail!("Baidu refused ({code}): {}", v["error_msg"].as_str().unwrap_or("no word"));
+    }
+    let out = v["trans_result"].as_array().map(|a| a.iter().filter_map(|x| x["dst"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
+    ensure!(!out.trim().is_empty(), "Baidu sent nothing");
+    Ok(out)
+}
+
+/// Alibaba: the web translator behind translate.alibaba.com. It needs the visitor cookies plus a CSRF token.
+async fn alibaba(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    ensure!(to == "zh", "Alibaba is set up for Chinese only");
+    ensure!(text.chars().count() <= 4000, "Too long for Alibaba");
+    let mut jar = String::new();
+    let home = client.get("https://translate.alibaba.com").header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(15)).send().await.context("Alibaba did not answer")?;
+    absorb_cookies(&mut jar, &home);
+    let _ = home.text().await;
+    let mut csrf = Value::Null;
+    for _ in 0..2 {
+        let r = client
+            .get("https://translate.alibaba.com/api/translate/csrftoken")
+            .header(reqwest::header::USER_AGENT, UA)
+            .header("Referer", "https://translate.alibaba.com/")
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .context("Alibaba did not answer")?;
+        ensure!(r.status().is_success(), "Alibaba answered with error {}", r.status().as_u16());
+        absorb_cookies(&mut jar, &r);
+        csrf = r.json().await.context("Alibaba sent no JSON")?;
+    }
+    let header = csrf["headerName"].as_str().filter(|s| !s.is_empty()).unwrap_or("X-XSRF-TOKEN");
+    let token = csrf["token"].as_str().filter(|s| !s.is_empty()).context("Alibaba sent no CSRF token")?;
+    let form = reqwest::multipart::Form::new()
+        .text("query", text.to_string())
+        .text("srcLang", "auto")
+        .text("tgtLang", "zh")
+        .text("_csrf", token.to_string())
+        .text("domain", "general");
+    let mut req = client
+        .post("https://translate.alibaba.com/api/translate/text")
+        .header(reqwest::header::USER_AGENT, UA)
+        .header(header, token)
+        .header("Origin", "https://translate.alibaba.com")
+        .header("Referer", "https://translate.alibaba.com/")
+        .timeout(Duration::from_secs(20))
+        .multipart(form);
+    if !jar.is_empty() {
+        req = req.header("Cookie", jar);
+    }
+    let resp = req.send().await.context("Alibaba did not answer")?;
+    ensure!(resp.status().is_success(), "Alibaba answered with error {}", resp.status().as_u16());
+    let v: Value = resp.json().await.context("Alibaba sent no JSON")?;
+    let out = v["data"]["translateText"].as_str().unwrap_or_default().trim();
+    ensure!(v["success"].as_bool().unwrap_or(true) && !out.is_empty(), "Alibaba sent nothing");
+    Ok(out.to_string())
+}
+
+/// Iciba (金山爱词霸): signed with MD5 + AES-128-ECB, answer encrypted the same way.
+async fn iciba(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    ensure!(to == "zh", "Iciba is set up for Chinese only");
+    ensure!(text.chars().count() <= 2500, "Too long for Iciba");
+    let home = client.get("https://www.iciba.com/fy").header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(15)).send().await.context("Iciba did not answer")?;
+    ensure!(home.status().is_success(), "Iciba answered with error {}", home.status().as_u16());
+    let _ = home.text().await;
+    let digest = md5_hex(&format!("6key_web_new_fanyi6dVjYLFyzfkFkk{text}"));
+    let sign = aes_ecb_encrypt_b64(b"L4fBtD5fLC9FQw22", &digest.as_bytes()[..16]);
+    let url = format!("https://ifanyi.iciba.com/index.php?c=trans&m=fyV2&client=6&auth_user=key_web_new_fanyi&sign={}", enc(&sign));
+    let form = format!("from=auto&to=auto&q={}", enc(text));
+    let resp = client
+        .post(&url)
+        .header(reqwest::header::USER_AGENT, UA)
+        .header("Referer", "https://www.iciba.com/fy")
+        .header("Origin", "https://www.iciba.com")
+        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .timeout(Duration::from_secs(20))
+        .body(form)
+        .send()
+        .await
+        .context("Iciba did not answer")?;
+    ensure!(resp.status().is_success(), "Iciba answered with error {}", resp.status().as_u16());
+    let v: Value = resp.json().await.context("Iciba sent no JSON")?;
+    let content = v["content"].as_str().filter(|s| !s.is_empty()).context("Iciba sent no result")?;
+    let raw = aes_ecb_decrypt_b64(b"aahc3TfyfCEmER33", content)?;
+    let d: Value = serde_json::from_slice(&raw).context("Iciba sent bad JSON")?;
+    let out = d["out"].as_str().unwrap_or_default().trim();
+    ensure!(!out.is_empty(), "Iciba sent nothing");
+    Ok(out.to_string())
+}
+
+/// Iflyrec (讯飞翻译): detects the source language first, then translates line by line.
+async fn iflyrec(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    ensure!(to == "zh", "Iflyrec is set up for Chinese only");
+    ensure!(text.chars().count() <= 1900, "Too long for Iflyrec");
+    let mut jar = String::new();
+    let home = client.get("https://fanyi.iflyrec.com").header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(15)).send().await.context("Iflyrec did not answer")?;
+    absorb_cookies(&mut jar, &home);
+    let _ = home.text().await;
+    let headers = |req: reqwest::RequestBuilder| {
+        let req = req.header(reqwest::header::USER_AGENT, UA).header("Origin", "https://fanyi.iflyrec.com").header("Referer", "https://fanyi.iflyrec.com/");
+        if jar.is_empty() { req } else { req.header("Cookie", jar.clone()) }
+    };
+    // Detect the source language (1 zh, 2 en, 3 ja, 4 ko, 5 ru, 6 fr, 7 es, 8 vi, 9 yue, 12 ar, 13 de, 14 it).
+    let detect = headers(client.post(format!("https://fanyi.iflyrec.com/TranslationService/v1/languageDetection?t={}", now_ms())).json(&json!({"originalText": text})).timeout(Duration::from_secs(15))).send().await.ok();
+    let detected = match detect {
+        Some(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| v["biz"][0]["detectionLanguage"].as_i64()).unwrap_or(2),
+        _ => 2,
+    };
+    let from_id = if detected == 1 { 2 } else { detected };
+    let contents: Vec<Value> = text.split('\n').filter(|l| !l.trim().is_empty()).map(|l| json!({"text": l.trim(), "frontBlankLine": 0})).collect();
+    let body = json!({"from": from_id, "to": 1, "openTerminology": "false", "contents": contents});
+    let resp = headers(client.post(format!("https://fanyi.iflyrec.com/TranslationService/v1/textAutoTranslation?t={}", now_ms())).json(&body).timeout(Duration::from_secs(20))).send().await.context("Iflyrec did not answer")?;
+    ensure!(resp.status().is_success(), "Iflyrec answered with error {}", resp.status().as_u16());
+    let v: Value = resp.json().await.context("Iflyrec sent no JSON")?;
+    let out = v["biz"].as_array().map(|a| a.iter().filter_map(|x| x["translateResult"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
+    ensure!(!out.trim().is_empty(), "Iflyrec sent nothing");
+    Ok(out)
+}
+
+/// Reverso: one JSON post; only English source text here (it needs an explicit source language).
+async fn reverso(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    ensure!(to == "zh", "Reverso is set up for Chinese only");
+    ensure!(looks_english(text), "Reverso only takes English here");
+    ensure!(text.chars().count() <= 2000, "Too long for Reverso");
+    let body = json!({
+        "format": "text",
+        "from": "eng",
+        "to": "chi",
+        "input": text,
+        "options": {"contextResults": "true", "languageDetection": "true", "sentenceSplitter": "true", "origin": "translation.web"}
+    });
+    let resp = client
+        .post("https://api.reverso.net/translate/v1/translation")
+        .header(reqwest::header::USER_AGENT, UA)
+        .header("Origin", "https://www.reverso.net")
+        .header("Referer", "https://www.reverso.net/text-translation")
+        .header("X-Reverso-Origin", "translation.web")
+        .json(&body)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .context("Reverso did not answer")?;
+    ensure!(resp.status().is_success(), "Reverso answered with error {}", resp.status().as_u16());
+    let v: Value = resp.json().await.context("Reverso sent no JSON")?;
+    let out = v["translation"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
+    ensure!(!out.trim().is_empty(), "Reverso sent nothing");
+    Ok(out)
+}
+
+/// iTranslate: its public API key is read from the web app's own JavaScript and kept for an hour.
+async fn itranslate(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    static KEY: LazyLock<Mutex<Option<(String, u64)>>> = LazyLock::new(|| Mutex::new(None));
+    ensure!(to == "zh", "iTranslate is set up for Chinese only");
+    ensure!(text.chars().count() <= 950, "Too long for iTranslate");
+    let key = {
+        let cached = KEY.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        match cached.filter(|(_, at)| unix().saturating_sub(*at) < 3600) {
+            Some((k, _)) => k,
+            None => {
+                let manifest: Value = client
+                    .get("https://itranslate-webapp-production.web.app/manifest.json")
+                    .header(reqwest::header::USER_AGENT, UA)
+                    .timeout(Duration::from_secs(15))
+                    .send()
+                    .await
+                    .context("iTranslate did not answer")?
+                    .json()
+                    .await
+                    .context("iTranslate sent no manifest")?;
+                let main = manifest["main.js"].as_str().filter(|s| !s.is_empty()).context("iTranslate's manifest changed")?;
+                let js = client.get(main).header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(15)).send().await.context("iTranslate did not answer")?.text().await.context("iTranslate sent no script")?;
+                let re = Regex::new(r#""API-KEY":"([^"]+)""#).unwrap();
+                let k = re.captures(&js).map(|c| c[1].to_string()).context("iTranslate's script changed: no key")?;
+                *KEY.lock().unwrap_or_else(|e| e.into_inner()) = Some((k.clone(), unix()));
+                k
+            }
+        }
+    };
+    let body = json!({"source": {"dialect": "auto", "text": text, "with": ["synonyms"]}, "target": {"dialect": "zh-CN"}});
+    let resp = client
+        .post("https://web-api.itranslateapp.com/v3/texts/translate")
+        .header(reqwest::header::USER_AGENT, UA)
+        .header("API-KEY", key)
+        .header("Origin", "https://itranslate.com")
+        .header("Referer", "https://itranslate.com/translate")
+        .json(&body)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .context("iTranslate did not answer")?;
+    ensure!(resp.status().is_success(), "iTranslate answered with error {}", resp.status().as_u16());
+    let v: Value = resp.json().await.context("iTranslate sent no JSON")?;
+    let out = v["target"]["text"].as_str().unwrap_or_default().trim();
+    ensure!(!out.is_empty(), "iTranslate sent nothing");
+    Ok(out.to_string())
+}
+
+/// Lingvanex: bearer token read from its translate page, kept for an hour; English source only.
+async fn lingvanex(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    static TOKEN: LazyLock<Mutex<Option<(String, u64)>>> = LazyLock::new(|| Mutex::new(None));
+    ensure!(to == "zh", "Lingvanex is set up for Chinese only");
+    ensure!(looks_english(text), "Lingvanex only takes English here");
+    ensure!(text.chars().count() <= 950, "Too long for Lingvanex");
+    let token = {
+        let cached = TOKEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        match cached.filter(|(_, at)| unix().saturating_sub(*at) < 3600) {
+            Some((t, _)) => t,
+            None => {
+                let html = client.get("https://lingvanex.com/en/translate/").header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(15)).send().await.context("Lingvanex did not answer")?.text().await.context("Lingvanex sent no page")?;
+                let re = Regex::new(r#"const API_BEARER_TOKEN = "([^"]+)""#).unwrap();
+                let t = re.captures(&html).map(|c| c[1].to_string()).context("Lingvanex's page changed: no token")?;
+                *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((t.clone(), unix()));
+                t
+            }
+        }
+    };
+    let form = format!("from=en_GB&to=zh-Hans_CN&text={}&platform=dp", enc(text));
+    let resp = client
+        .post("https://api-b2b.backenster.com/b1/api/v3/translate/?client=site&feature=seo_text&lang_pair=en_te")
+        .header(reqwest::header::USER_AGENT, UA)
+        .header("Authorization", token)
+        .header("Origin", "https://lingvanex.com")
+        .header("Referer", "https://lingvanex.com/")
+        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(form)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .context("Lingvanex did not answer")?;
+    ensure!(resp.status().is_success(), "Lingvanex answered with error {}", resp.status().as_u16());
+    let v: Value = resp.json().await.context("Lingvanex sent no JSON")?;
+    let out = v["result"].as_str().unwrap_or_default().replace("\n ", "\n");
+    ensure!(!out.trim().is_empty(), "Lingvanex sent nothing");
+    Ok(out)
+}
+
 async fn run(engine: usize, client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
     match engine {
         0 => bing(client, "cn.bing.com", text, to).await,
@@ -734,7 +1127,15 @@ async fn run(engine: usize, client: &reqwest::Client, text: &str, to: &str) -> R
         2 => caiyun(client, text, to).await,
         3 => youdao(client, text, to).await,
         4 => mymemory(client, text, to).await,
-        _ => google(client, text, to).await,
+        5 => google(client, text, to).await,
+        6 => sogou(client, text, to).await,
+        7 => baidu(client, text, to).await,
+        8 => alibaba(client, text, to).await,
+        9 => iciba(client, text, to).await,
+        10 => iflyrec(client, text, to).await,
+        11 => reverso(client, text, to).await,
+        12 => itranslate(client, text, to).await,
+        _ => lingvanex(client, text, to).await,
     }
 }
 
@@ -747,6 +1148,9 @@ pub struct Probe {
     /// Milliseconds until it answered. 0 and `ok` false when it did not answer.
     pub ms: u64,
     pub ok: bool,
+    /// Why it cannot answer yet, such as Baidu waiting for its free key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// Asks every translator at once how fast it answers on a short greeting. The times are kept in
@@ -758,7 +1162,8 @@ pub async fn probe(client: &reqwest::Client) -> Vec<Probe> {
         let ok = matches!(&r, Ok(Ok(t)) if !t.trim().is_empty());
         let ms = began.elapsed().as_millis() as u64;
         SPEED[i].store(if ok { ms.max(1) } else { FAILED }, Ordering::Relaxed);
-        Probe { id: IDS[i], name: NAMES[i], ms: if ok { ms } else { 0 }, ok }
+        let note = (IDS[i] == "baidu" && !baidu_ready()).then(|| "需在翻译中心填写免费 AppID 和密钥".to_string());
+        Probe { id: IDS[i], name: NAMES[i], ms: if ok { ms } else { 0 }, ok, note }
     });
     futures_util::stream::iter(jobs).buffered(ENGINES).collect().await
 }

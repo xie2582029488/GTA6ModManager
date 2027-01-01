@@ -196,6 +196,7 @@ function Explore({ touring, open, create }: { touring: boolean; open: (id: strin
   const [again, setAgain] = useState(0);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  const [snapshot, setSnapshot] = useState(false);
   const set = (x: Partial<typeof kept>) => {
     setF((o) => Object.assign(kept, { ...o, ...x }) && { ...o, ...x });
     setPage(0);
@@ -212,6 +213,7 @@ function Explore({ touring, open, create }: { touring: boolean; open: (id: strin
             setPacks((old) => (page && old ? [...old, ...got.packs.filter((p) => !old.some((o) => o.id === p.id))] : got.packs));
             setTotal(got.total);
             setMore(got.more);
+            setSnapshot(!!got.snapshot);
             setError("");
             setBusy(false);
           },
@@ -279,6 +281,11 @@ function Explore({ touring, open, create }: { touring: boolean; open: (id: strin
           {packs && !error && <small className="apart">{tn(total, "1 modpack", "{n} modpacks")}</small>}
         </div>
       </div>
+      {snapshot && !error && (
+        <p className="pack-snapshot" role="status">
+          {t("Showing a read-only community snapshot because the live modpack server is unreachable. It refreshes every 30 minutes.")}
+        </p>
+      )}
       {packs?.length && !error ? (
         <>
           <div className="grid packs">

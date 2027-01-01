@@ -32,6 +32,21 @@ pub enum State {
     Failed,
 }
 
+/// Result of looking a download's SHA-256 up on VirusTotal (hash only; no file is uploaded).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VirusTotal {
+    /// "clean", "suspect", "unknown" or "error".
+    pub state: String,
+    pub malicious: u32,
+    pub suspicious: u32,
+    pub undetected: u32,
+    pub harmless: u32,
+    pub total: u32,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
@@ -51,6 +66,20 @@ pub struct Item {
     pub speed: u64,
     pub etag: Option<String>,
     pub added: String,
+    /// SHA-256 of the file as it actually arrived on disk.
+    #[serde(default)]
+    pub actual_sha256: Option<String>,
+    /// "match" (matches the published SHA-256) or "unpublished" (no published hash to compare).
+    #[serde(default)]
+    pub hash_check: Option<String>,
+    /// Windows Defender scan of the finished file: "clean", "threat" or "unavailable".
+    #[serde(default)]
+    pub scan: Option<String>,
+    #[serde(default)]
+    pub threat: Option<String>,
+    /// Optional VirusTotal hash lookup when the user saved an API key.
+    #[serde(default)]
+    pub virustotal: Option<VirusTotal>,
 }
 
 const RUN: u8 = 0;
@@ -305,6 +334,11 @@ impl Downloads {
         (self.notify)(&snapshot);
     }
 
+    /// Change one listed download and tell the window, used by the post-download verification.
+    pub fn update(&self, id: &str, save: bool, f: impl FnOnce(&mut Item)) {
+        self.edit(id, save, f);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn add(self: &Arc<Self>, dir: &Path, info: ModInfo, version: Option<String>, file: String, url: String, size: u64, sha256: Option<String>) -> Result<String> {
         ensure!(fsx::safe_name(&file), "The file has an unsafe name: {file}");
@@ -327,6 +361,7 @@ impl Downloads {
         let item = Item {
             id: id.clone(), info, version, file, url, path, sha256, size, received: 0,
             state: State::Queued, error: None, speed: 0, etag: None, added: chrono::Utc::now().to_rfc3339(),
+            actual_sha256: None, hash_check: None, scan: None, threat: None, virustotal: None,
         };
         items.insert(0, item);
         drop(items);
@@ -348,6 +383,11 @@ impl Downloads {
             i.state = State::Queued;
             i.received = std::fs::metadata(part(&i.path)).map(|m| m.len()).unwrap_or(0);
             i.error = None;
+            i.actual_sha256 = None;
+            i.hash_check = None;
+            i.scan = None;
+            i.threat = None;
+            i.virustotal = None;
         });
         let (me, id) = (self.clone(), id.to_string());
         tokio::spawn(async move {
@@ -630,19 +670,24 @@ impl Downloads {
         if total > 0 && have != total {
             bail!(Lost(format!("The download ended early ({have} of {total} bytes). Retry to continue.")));
         }
-        if let Some(want) = &item.sha256 {
-            let t = tmp.clone();
-            let got = tokio::task::spawn_blocking(move || fsx::sha256_file(&t)).await??;
-            if !got.eq_ignore_ascii_case(want) {
+        // Always keep the SHA-256 the file actually has: a published one is compared, otherwise it is shown for reference.
+        let want = item.sha256.clone();
+        let t = tmp.clone();
+        let got = tokio::task::spawn_blocking(move || fsx::sha256_file(&t)).await??;
+        if let Some(w) = &want {
+            if !got.eq_ignore_ascii_case(w) {
                 let _ = std::fs::remove_file(&tmp);
                 self.edit(id, false, |i| i.received = 0);
                 bail!("The file does not match its published SHA-256, so Palm deleted it. Retry, or tell the author if it keeps happening.");
             }
         }
         std::fs::rename(&tmp, &item.path).with_context(|| format!("Saving {}", item.path.display()))?;
+        let hash_check = if want.is_some() { "match" } else { "unpublished" };
         self.edit(id, false, |i| {
             i.received = have;
             i.size = have;
+            i.actual_sha256 = Some(got.clone());
+            i.hash_check = Some(hash_check.into());
         });
         Ok(End::Done)
     }
@@ -913,6 +958,7 @@ mod tests {
         all.items.lock().unwrap().push(Item {
             id: "1".into(), info: ModInfo::default(), version: None, file: "mod.zip".into(), url: format!("http://{host}/mod.zip"), path: t.path().join("mod.zip"),
             sha256: None, size: 0, received: 0, state: State::Queued, error: None, speed: 0, etag: None, added: String::new(),
+            actual_sha256: None, hash_check: None, scan: None, threat: None, virustotal: None,
         });
         all.start("1");
         for _ in 0..200 {
@@ -937,6 +983,7 @@ mod tests {
             all.items.lock().unwrap().push(Item {
                 id: id.clone(), info: ModInfo::default(), version: None, file: "mod.zip".into(), url: format!("http://{host}/mod.zip"), path: t.path().join("mod.zip"),
                 sha256: None, size: 0, received: 0, state: State::Queued, error: None, speed: 0, etag: None, added: String::new(),
+            actual_sha256: None, hash_check: None, scan: None, threat: None, virustotal: None,
             });
             all.start(&id);
             for _ in 0..200 {
@@ -1027,6 +1074,7 @@ mod tests {
         all.items.lock().unwrap().push(Item {
             id: "1".into(), info: ModInfo::default(), version: None, file: "mod.zip".into(), url: format!("http://{addr}/mod.zip"), path: t.path().join("mod.zip"),
             sha256: Some(sha), size: 0, received: 0, state: State::Queued, error: None, speed: 0, etag: None, added: String::new(),
+            actual_sha256: None, hash_check: None, scan: None, threat: None, virustotal: None,
         });
         all.start("1");
         for _ in 0..400 {
@@ -1053,6 +1101,7 @@ mod tests {
         all.items.lock().unwrap().push(Item {
             id: "1".into(), info: ModInfo::default(), version: None, file: "mod.zip".into(), url: format!("http://{addr}/mod.zip"), path: t.path().join("mod.zip"),
             sha256: None, size: 0, received: 0, state: State::Queued, error: None, speed: 0, etag: None, added: String::new(),
+            actual_sha256: None, hash_check: None, scan: None, threat: None, virustotal: None,
         });
         all.start("1");
         for _ in 0..400 {

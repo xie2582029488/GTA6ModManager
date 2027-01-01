@@ -1,0 +1,36 @@
+name: Sync community modpack snapshot
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/sync-modpacks.yml"
+      - "scripts/sync_modpacks.py"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-modpacks
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch read-only modpack snapshot
+        run: python3 scripts/sync_modpacks.py
+      - name: Commit snapshot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/modpacks
+          if git diff --cached --quiet; then
+            echo "snapshot unchanged"
+          else
+            git commit -m "chore: sync community modpack snapshot"
+            git push
+          fi

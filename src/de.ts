@@ -2191,6 +2191,7 @@ export const de: Record<string, string> = {
   "Palm checks every mod for programs again before it installs anything.": "Palm prüft jeden Mod selbst noch einmal auf Programme, bevor es etwas installiert.",
   "No programs stated": "Keine Programme angegeben",
   "Version {n}": "Version {n}",
+  "Showing a read-only community snapshot because the live modpack server is unreachable. It refreshes every 30 minutes.": "Zeigt einen schreibgeschützten Community-Schnappschuss, weil der Modpack-Server nicht erreichbar ist. Er wird alle 30 Minuten aktualisiert.",
   "Modpacks could not be loaded": "Modpacks konnten nicht geladen werden",
   "Collections of mods, made and looked after by Palm users.": "Mod-Sammlungen, von Palm-Nutzern gemacht und gepflegt.",
   "Show the tutorial": "Einführung zeigen",

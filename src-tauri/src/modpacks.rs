@@ -26,6 +26,9 @@ use crate::{
 
 /// An address is no secret, and no key belongs here.
 const SERVER: &str = "https://palm-modpacks.palm-mods.workers.dev";
+/// A read-only copy of the community server, refreshed by GitHub Actions every 30 minutes.
+/// Mainland networks usually cannot reach workers.dev, so lists and pack pages fall back to this snapshot.
+const SNAPSHOT: &str = "https://raw.githubusercontent.com/xie2582029488/GTA6ModManager/main/docs/modpacks";
 const SILENT: &str = "The modpack server is not answering right now. Try again later.";
 const HERE: &str = "modpacks.json";
 const STARRED: &str = "stars.json";
@@ -125,6 +128,9 @@ pub struct Page {
     packs: Vec<Pack>,
     more: bool,
     total: u32,
+    /// True when the live server could not be reached and this list came from the GitHub snapshot.
+    #[serde(default)]
+    snapshot: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -163,7 +169,8 @@ pub struct Here {
 // ---- Asking the server
 
 async fn ask<T: DeserializeOwned>(s: &App, method: reqwest::Method, path: &str, key: Option<&str>, body: Option<Value>) -> Result<T> {
-    let mut r = s.net.client.request(method, format!("{}/v1/{path}", server_for(s))).timeout(Duration::from_secs(20));
+    let wait = if method == reqwest::Method::GET { 12 } else { 20 };
+    let mut r = s.net.client.request(method, format!("{}/v1/{path}", server_for(s))).timeout(Duration::from_secs(wait));
     if let Some(k) = key {
         r = r.bearer_auth(k);
     }
@@ -187,7 +194,63 @@ fn id_ok(id: &str) -> Result<()> {
 
 async fn fetch(s: &App, id: &str) -> Result<Pack> {
     id_ok(id)?;
-    ask(s, reqwest::Method::GET, &format!("packs/{id}"), None, None).await
+    match ask(s, reqwest::Method::GET, &format!("packs/{id}"), None, None).await {
+        Ok(p) => Ok(p),
+        Err(e) if unreachable(&e) => match s.net.json::<Pack>(&format!("{SNAPSHOT}/packs/{id}.json"), 600, false).await {
+            Ok((p, _)) => Ok(p),
+            Err(_) => Err(e),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+/// The server did not answer at all (or answered with a server error): a mirrored copy may stand in for it.
+fn unreachable(e: &anyhow::Error) -> bool {
+    let w = e.to_string();
+    w == SILENT || w.starts_with("The modpack server could not be reached")
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Snapshot {
+    packs: Vec<Pack>,
+}
+
+/// Filter, sort and page the mirrored pack list the same way modpacks/worker.js does.
+async fn snapshot_list(s: &App, q: &str, runner: &str, intensity: &str, sort: &str, page: u32) -> Result<Page> {
+    let (snap, _) = s.net.json::<Snapshot>(&format!("{SNAPSHOT}/packs.json"), 600, false).await?;
+    let runners = ["Vodka", "Shadder", "LMB", "Suspect", "Vodka Continued", "Tequila"];
+    let intensities = ["light", "moderate", "heavy", "very-heavy"];
+    let words: Vec<String> = q.split_whitespace().map(|w| w.to_lowercase()).collect();
+    let mut packs: Vec<Pack> = snap
+        .packs
+        .into_iter()
+        .filter(|p| {
+            let fits_runner = if runners.contains(&runner) {
+                p.runner.kind == "universal" || (p.runner.kind == "specific" && p.runner.name == runner)
+            } else if runner == "custom" || runner == "universal" {
+                p.runner.kind == runner
+            } else {
+                true
+            };
+            let fits_intensity = intensity.is_empty() || !intensities.contains(&intensity) || p.intensity == intensity;
+            let hay = format!("{} {} {}", p.name, p.about, p.creator).to_lowercase();
+            fits_runner && fits_intensity && words.iter().all(|w| hay.contains(w))
+        })
+        .collect();
+    match sort {
+        "stars" => packs.sort_by(|a, b| b.stars.cmp(&a.stars).then_with(|| b.updated.cmp(&a.updated))),
+        "created" => packs.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| a.id.cmp(&b.id))),
+        "mods" => packs.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| b.updated.cmp(&a.updated))),
+        "name" => packs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id))),
+        _ => packs.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.id.cmp(&b.id))),
+    }
+    let total = packs.len() as u32;
+    let per = 30usize;
+    let from = (page as usize).saturating_mul(per);
+    let more = packs.len() > from.saturating_add(per);
+    let packs = packs.into_iter().skip(from).take(per).collect();
+    Ok(Page { packs, more, total, snapshot: true })
 }
 
 // ---- The creator's key. Whoever has it owns the packs, so it stays in the Credential Manager.
@@ -543,7 +606,14 @@ async fn scan(s: &App, uid: &str, version: Option<&str>) -> Result<Scan> {
 pub async fn packs_list(s: Tauri<'_, App>, q: String, runner: String, intensity: String, sort: String, page: u32) -> Res<Page> {
     let mut u = reqwest::Url::parse("https://x/").map_err(|e| e.to_string())?;
     u.query_pairs_mut().extend_pairs([("q", &*q), ("runner", &*runner), ("intensity", &*intensity), ("sort", &*sort), ("page", &*page.to_string())]);
-    ask(&s, reqwest::Method::GET, &format!("packs?{}", u.query().unwrap_or_default()), None, None).await.map_err(text)
+    let query = u.query().unwrap_or_default().to_string();
+    match ask::<Page>(&s, reqwest::Method::GET, &format!("packs?{query}"), None, None).await {
+        Ok(p) => Ok(p),
+        Err(e) => match snapshot_list(&s, &q, &runner, &intensity, &sort, page).await {
+            Ok(p) => Ok(p),
+            Err(_) => Err(text(e)),
+        },
+    }
 }
 
 #[tauri::command]
@@ -653,8 +723,14 @@ pub fn stars_mine(s: Tauri<App>) -> Stars {
 
 #[tauri::command]
 pub async fn stars(s: Tauri<'_, App>) -> Res<Stars> {
-    let got: Stars = ask(&s, reqwest::Method::GET, "stars", None, None).await.map_err(text)?;
-    Ok(Stars { mine: fsx::read_json(&s.data.join(STARRED)).unwrap_or_default(), ..got })
+    let mine = fsx::read_json(&s.data.join(STARRED)).unwrap_or_default();
+    match ask::<Stars>(&s, reqwest::Method::GET, "stars", None, None).await {
+        Ok(got) => Ok(Stars { mine, ..got }),
+        Err(e) => match s.net.json::<Stars>(&format!("{SNAPSHOT}/stars.json"), 600, false).await {
+            Ok((got, _)) => Ok(Stars { mine, ..got }),
+            Err(_) => Err(text(e)),
+        },
+    }
 }
 
 /// Give a star, or take it back. Returns how many there are now.

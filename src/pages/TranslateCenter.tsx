@@ -4,7 +4,7 @@ import { Download, Plus, RotateCcw, Save, Trash2, Upload } from "lucide-react";
 import { api, type GlossaryItem, type TranslationEntry } from "../api";
 import { Button, useStore } from "../ui";
 
-const ENGINE_NAME: Record<string, string> = { manual: "手工纠正", glossary: "术语表", bing: "Bing", bing_global: "Bing 全球", caiyun: "彩云小译", youdao: "有道", mymemory: "MyMemory", google: "Google" };
+const ENGINE_NAME: Record<string, string> = { manual: "手工纠正", glossary: "术语表", bing: "Bing", bing_global: "Bing 全球", caiyun: "彩云小译", youdao: "有道", mymemory: "MyMemory", google: "Google", sogou: "搜狗翻译", baidu: "百度翻译", alibaba: "阿里翻译", iciba: "金山爱词霸", iflyrec: "讯飞翻译", reverso: "Reverso", itranslate: "iTranslate", lingvanex: "Lingvanex" };
 const en = (e: string) => ENGINE_NAME[e] ?? e;
 
 /** 设置 → 翻译中心：术语表、手工纠正译文、清空机器翻译缓存。 */
@@ -17,6 +17,17 @@ export function TranslateCenter() {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [baiduId, setBaiduId] = useState(s.boot.settings.baiduAppId ?? "");
+  const [baiduKey, setBaiduKey] = useState(s.boot.settings.baiduApiKey ?? "");
+
+  const saveBaidu = async () => {
+    setBusy("baidu");
+    await s.attempt(async () => {
+      const boot = await api.saveSettings({ ...s.boot.settings, baiduAppId: baiduId.trim(), baiduApiKey: baiduKey.trim() });
+      s.setBoot(boot);
+    }, "百度翻译配置已保存，可在「切换翻译引擎」中测速或直接使用");
+    setBusy("");
+  };
 
   const loadTerms = async () => {
     const list = await api.glossaryGet().catch(() => []);
@@ -102,6 +113,20 @@ export function TranslateCenter() {
 
   return (
     <>
+      <section className="panel">
+        <h2>百度翻译（免费 AppID 与密钥）</h2>
+        <p className="soft">
+          百度官方通用翻译 API 提供免费额度：到 fanyi-api.baidu.com 开通「通用文本翻译」后，把 APP ID 和密钥填在这里，「切换翻译引擎」里的「百度翻译」即可使用，自动模式也会把它纳入测速。密钥只保存在本机；不填写时其他 13 个免费引擎照常工作。
+        </p>
+        <div className="mirror-add">
+          <input value={baiduId} onChange={(e) => setBaiduId(e.target.value)} placeholder="百度翻译 APP ID" spellCheck={false} autoComplete="off" />
+          <input value={baiduKey} type="password" onChange={(e) => setBaiduKey(e.target.value)} placeholder="百度翻译密钥" spellCheck={false} autoComplete="off" />
+          <Button kind="main" busy={busy === "baidu"} onClick={() => void saveBaidu()}>
+            保存百度配置
+          </Button>
+        </div>
+      </section>
+
       <section className="panel">
         <h2>术语表</h2>
         <p className="soft">

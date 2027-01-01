@@ -2197,6 +2197,7 @@ export const zh: Record<string, string> = {
   "No programs stated": "未注明有程序",
   "Version {n}": "版本 {n}",
   "Modpacks could not be loaded": "无法加载模组包",
+  "Showing a read-only community snapshot because the live modpack server is unreachable. It refreshes every 30 minutes.": "直连模组包服务器失败，当前显示 GitHub 只读社区快照（约每 30 分钟自动同步）。",
   "Collections of mods, made and looked after by Palm users.": "由 Palm 用户制作和维护的模组合集。",
   "Show the tutorial": "显示教程",
   "Continue your modpack": "继续制作模组包",

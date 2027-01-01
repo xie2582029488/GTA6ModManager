@@ -145,7 +145,7 @@ impl Source for Vreone {
     fn info(&self) -> SourceInfo {
         SourceInfo {
             id: VREONE,
-            name: "Vre+（Tequila 中文社区）",
+            name: "Vre+",
             home: VREONE_HOME,
             access: "Off until you turn it on. Vre+ publishes its Tequila mod list as one JSON file (vreone.cn/api/tequila/mods.json), with Chinese names and descriptions. The site's files are downloaded by hand: press Download on the mod's page and Palm does the rest.",
             browsable: true,

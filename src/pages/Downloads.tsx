@@ -1,4 +1,5 @@
-import { FolderOpen, Pause, Play, RotateCcw, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Copy, FolderOpen, Pause, Play, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, X } from "lucide-react";
 import { ago, api, size, type Item } from "../api";
 import { Art, Button, Empty, Head, Tabs, useStore } from "../ui";
 import { t, en, tr } from "../i18n";
@@ -21,11 +22,31 @@ function left(i: Item) {
 
 function Row({ i }: { i: Item }) {
   const s = useStore();
+  const [copied, setCopied] = useState(false);
   const act = (a: "start" | "pause" | "cancel") => void s.attempt(() => api.downloadAction(i.id, a));
   const pct = i.size ? Math.min(100, (i.received / i.size) * 100) : 0;
   const done = i.state === "done";
   const blocked = /^Windows (Security|would not let Palm save)/.test(i.error ?? "");
   const here = s.installed.some((m) => m.record.info.uid === i.info.uid && m.record.version === i.version);
+  const dangerous = i.hashCheck === "mismatch" || i.scan === "threat" || i.virustotal?.state === "suspect";
+  // Finished files are checked once by themselves: SHA-256 is already kept by the backend; this asks
+  // for the Windows Defender scan (and the optional VirusTotal hash lookup).
+  useEffect(() => {
+    if (i.state === "done" && !i.scan) {
+      void api.downloadVerify(i.id).catch(() => {});
+    }
+  }, [i.id, i.state, i.scan]);
+  const copyHash = () => {
+    const hash = i.actualSha256 ?? "";
+    if (!hash) return;
+    navigator.clipboard?.writeText(hash).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }).catch(() => s.toast("复制失败，请手动选择哈希值", true));
+  };
+  const recheck = () => void s.attempt(async () => {
+    await api.downloadVerify(i.id);
+  }, "已重新校验");
   const status = {
     queued: t("Waiting for its turn"),
     active: `${t("{got} of {all}", { got: size(i.received), all: i.size ? size(i.size) : t("unknown size") })}, ${size(i.speed)}/s${left(i)}`,
@@ -44,6 +65,72 @@ function Row({ i }: { i: Item }) {
           <small className="path">{i.file}</small>
           {!done && i.state !== "failed" && <progress max={100} value={pct} aria-label={t("{name} download", { name: i.info.name })} />}
           <small className={i.state === "failed" ? "bad-text" : ""}>{status}</small>
+          {done && (
+            <div className="verify-box">
+              <div className="verify-hash">
+                <span>SHA-256</span>
+                {i.actualSha256 ? (
+                  <>
+                    <code title={i.actualSha256}>{i.actualSha256}</code>
+                    <button type="button" className="verify-copy" title="复制 SHA-256" aria-label="复制 SHA-256" onClick={copyHash}>
+                      {copied ? <Check size={13} /> : <Copy size={13} />}
+                    </button>
+                  </>
+                ) : (
+                  <small>正在计算哈希…</small>
+                )}
+              </div>
+              <div className="verify-badges">
+                {i.hashCheck === "match" && (
+                  <span className="verify-badge ok">
+                    <ShieldCheck size={13} /> 哈希一致：与发布方公布的 SHA-256 匹配
+                  </span>
+                )}
+                {i.hashCheck === "unpublished" && (
+                  <span className="verify-badge warn">
+                    <ShieldQuestion size={13} /> 发布方未公布 SHA-256，已记录实际哈希供核对
+                  </span>
+                )}
+                {i.hashCheck === "mismatch" && (
+                  <span className="verify-badge bad">
+                    <ShieldAlert size={13} /> 哈希不一致：文件可能被篡改，请勿安装并删除重下
+                  </span>
+                )}
+                {i.scan === "clean" && (
+                  <span className="verify-badge ok">
+                    <ShieldCheck size={13} /> Windows Defender：未发现威胁
+                  </span>
+                )}
+                {i.scan === "threat" && (
+                  <span className="verify-badge bad">
+                    <ShieldAlert size={13} /> Windows Defender 发现威胁{i.threat ? `：${i.threat}` : ""}，请勿安装
+                  </span>
+                )}
+                {i.scan === "unavailable" && (
+                  <span className="verify-badge warn">
+                    <ShieldQuestion size={13} /> Windows Defender 未启用或未返回结果，建议开启后再安装
+                  </span>
+                )}
+                {!i.scan && i.hashCheck && <span className="verify-badge pending">正在用 Windows Defender 扫描…</span>}
+                {i.virustotal &&
+                  (i.virustotal.state === "clean" || i.virustotal.state === "suspect" ? (
+                    <span className={`verify-badge ${i.virustotal.state === "clean" ? "ok" : "bad"}`}>
+                      {i.virustotal.state === "clean" ? <ShieldCheck size={13} /> : <ShieldAlert size={13} />}
+                      VirusTotal：{i.virustotal.malicious + i.virustotal.suspicious} / {i.virustotal.total} 家引擎报毒
+                    </span>
+                  ) : (
+                    <span className="verify-badge warn">
+                      <ShieldQuestion size={13} /> {i.virustotal.message ?? "VirusTotal 暂无结果"}
+                    </span>
+                  ))}
+                {i.hashCheck && (
+                  <button type="button" className="verify-redo" onClick={recheck}>
+                    重新校验
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
         {i.state === "active" && (
           <Button icon={<Pause size={15} />} onClick={() => act("pause")}>
@@ -73,9 +160,10 @@ function Row({ i }: { i: Item }) {
           <>
             <Button
               kind={here ? "plain" : "main"}
-              disabled={!!s.jobs[i.info.uid] || !s.boot.runner}
+              disabled={dangerous || !!s.jobs[i.info.uid] || !s.boot.runner}
+              title={dangerous ? "校验发现风险，已禁止安装" : undefined}
               onClick={() => s.install({ key: i.info.uid, name: i.info.name, from: { download: i.id } })}>
-              {here ? t("Reinstall") : t("Install")}
+              {dangerous ? "已拦截（危险文件）" : here ? t("Reinstall") : t("Install")}
             </Button>
             <Button icon={<FolderOpen size={15} />} onClick={() => void s.attempt(() => api.reveal(i.path))}>
               {t("Show file")}

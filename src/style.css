@@ -6044,3 +6044,31 @@ main > .tools + .week {
   .community-row { grid-template-columns: minmax(0, 1fr) repeat(3, auto); }
   .community-row small { display: none; }
 }
+
+/* v0.9.1: download verification (SHA-256, Windows Defender, VirusTotal) */
+.verify-box { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 9px 11px; border: 1px solid rgba(255,255,255,.09); border-radius: 12px; background: rgba(9,10,14,.35); }
+.verify-hash { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--soft, #aab); }
+.verify-hash > span { flex: none; font-weight: 600; letter-spacing: .04em; opacity: .8; }
+.verify-hash code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: #dfe6ff; user-select: all; }
+.verify-copy { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 8px; background: rgba(255,255,255,.06); color: inherit; cursor: pointer; }
+.verify-copy:hover { background: rgba(255,255,255,.14); }
+.verify-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.verify-badge { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; line-height: 1.5; border: 1px solid transparent; }
+.verify-badge.ok { color: #9ff0c4; border-color: rgba(65, 214, 139, .32); background: rgba(65, 214, 139, .1); }
+.verify-badge.warn { color: #ffe19a; border-color: rgba(255, 196, 84, .3); background: rgba(255, 196, 84, .08); }
+.verify-badge.bad { color: #ffb3bd; border-color: rgba(255, 97, 122, .45); background: rgba(255, 97, 122, .13); font-weight: 600; }
+.verify-badge.pending { color: var(--soft, #aab); border-color: rgba(255,255,255,.12); background: rgba(255,255,255,.04); }
+.verify-redo { margin-left: auto; border: 0; background: transparent; color: var(--accent, #ff6fae); font-size: 11.5px; cursor: pointer; padding: 2px 4px; }
+.verify-redo:hover { text-decoration: underline; }
+
+/* Community modpack GitHub snapshot notice */
+.pack-snapshot {
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-soft, #b9c0cc);
+  background: color-mix(in srgb, var(--accent, #ff6fae) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent, #ff6fae) 28%, transparent);
+}

@@ -22,7 +22,7 @@
 ## 功能一览
 
 ### 模组市场与模组来源
-- 内置 **PortWatch、GitHub、GTA6-Mods.io、GTA6-Mods.fr、GTAHub、aVIary、LibertyCity、ViceMods、Vre+（vreone.cn，Tequila 中文社区）** 9 个模组来源；保留分类、适用启动器、前置与冲突信息。
+- 内置 **PortWatch、GitHub、GTA6-Mods.io、GTA6-Mods.fr、GTAHub、aVIary、LibertyCity、ViceMods、Vre+（vreone.cn，中文模组社区 vre+）** 9 个模组来源；保留分类、适用启动器、前置与冲突信息。
 - **自定义来源**：设置 → 模组来源 → 添加来源，填名称和 JSON 地址即可接入自己的模组列表。
 - 来源默认 **每 1 小时** 自动重读；可在来源页把读取间隔改为 15 分钟 / 30 分钟 / 1 小时 / 2 小时 / 6 小时 / 12 小时 / 每天，改完立即生效。
 - **慢源自动择优**：上次真实读取超过 8 秒的来源在自动刷新时直接走本地缓存，不拖慢其它来源，并标出「慢源 / 已用缓存」。

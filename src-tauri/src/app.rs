@@ -171,6 +171,11 @@ pub struct Settings {
     pub ai_model: String,
     /// Optional URL of a community health summary JSON (`{ "mods": { uid: { stable, slow, crash } } }`).
     pub community_health_url: String,
+    /// Baidu's official free translation API (fanyi-api.baidu.com) AppID and key, entered by the user.
+    pub baidu_app_id: String,
+    pub baidu_api_key: String,
+    /// Optional VirusTotal API key for looking up a download's SHA-256 on virustotal.com (never uploads files).
+    pub virus_total_key: String,
 }
 
 /// A source the user added in the settings: a name and the address of a JSON mod list.
@@ -298,6 +303,9 @@ impl Default for Settings {
             ai_api_key: String::new(),
             ai_model: "deepseek-chat".into(),
             community_health_url: "https://raw.githubusercontent.com/xie2582029488/GTA6ModManager/main/community-health.json".into(),
+            baidu_app_id: String::new(),
+            baidu_api_key: String::new(),
+            virus_total_key: String::new(),
         }
     }
 }
@@ -523,6 +531,7 @@ impl App {
             say(&self.data, &format!("Proxy changed to {}", if s.proxy_url.trim().is_empty() { "direct" } else { "custom" }));
         }
         downloads::configure(&s.gh_mirrors, &s.network_mode);
+        crate::translate::configure_baidu(&s.baidu_app_id, &s.baidu_api_key);
         *lock(&self.settings) = s;
         Ok(())
     }
@@ -1720,6 +1729,74 @@ async fn download_action(s: Tauri<'_, App>, id: String, action: String) -> Res<(
         _ => return Err("Unknown action".into()),
     }
     Ok(())
+}
+
+/// Check a finished download: SHA-256 (always kept), Windows Defender scan, and an optional
+/// VirusTotal hash lookup when the user saved an API key. No file is ever uploaded anywhere.
+#[tauri::command]
+async fn download_verify(s: Tauri<'_, App>, id: String) -> Res<Item> {
+    let item = s.downloads.get(&id).map_err(text)?;
+    if item.state != downloads::State::Done {
+        return Err("下载完成以后才能校验".into());
+    }
+    let path = item.path.clone();
+    if !path.is_file() {
+        return Err("下载的文件已不在下载目录".into());
+    }
+    let p = path.clone();
+    let actual = tokio::task::spawn_blocking(move || fsx::sha256_file(&p)).await.map_err(|e| text(e.into()))?.map_err(text)?;
+    let check = match &item.sha256 {
+        Some(w) if w.eq_ignore_ascii_case(&actual) => "match",
+        Some(_) => "mismatch",
+        None => "unpublished",
+    };
+    s.downloads.update(&id, true, |i| {
+        i.actual_sha256 = Some(actual.clone());
+        i.hash_check = Some(check.into());
+    });
+    let need_scan = item.actual_sha256.as_deref() != Some(actual.as_str()) || item.scan.is_none();
+    if need_scan {
+        let p = path.clone();
+        let answer = tokio::task::spawn_blocking(move || defender::scan(&p)).await.map_err(|e| text(e.into()))?;
+        let (scan, threat) = match answer {
+            defender::Answer::Nothing => ("clean", None),
+            defender::Answer::Threat(t) => ("threat", Some(t)),
+            defender::Answer::Silent => ("unavailable", None),
+        };
+        s.downloads.update(&id, true, |i| {
+            i.scan = Some(scan.into());
+            i.threat = threat.clone();
+        });
+    }
+    let key = s.settings().virus_total_key.trim().to_string();
+    if !key.is_empty() {
+        let vt = virustotal_lookup(&s.net.client, &key, &actual).await;
+        s.downloads.update(&id, true, |i| i.virustotal = vt);
+    }
+    s.downloads.get(&id).map_err(text)
+}
+
+async fn virustotal_lookup(client: &reqwest::Client, key: &str, sha: &str) -> Option<downloads::VirusTotal> {
+    let bad = |state: &str, message: String| Some(downloads::VirusTotal { state: state.into(), message: Some(message), ..Default::default() });
+    let resp = match client.get(format!("https://www.virustotal.com/api/v3/files/{sha}")).header("x-apikey", key).header(reqwest::header::USER_AGENT, "GTA6ModManager").timeout(std::time::Duration::from_secs(15)).send().await {
+        Ok(r) => r,
+        Err(e) => return bad("error", format!("无法连接 VirusTotal：{e}")),
+    };
+    let status = resp.status();
+    if status.as_u16() == 404 {
+        return bad("unknown", "VirusTotal 尚未收录这个 SHA-256".into());
+    }
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        return bad("error", "VirusTotal API Key 无效或没有权限".into());
+    }
+    if !status.is_success() {
+        return bad("error", format!("VirusTotal 查询失败（HTTP {}）", status.as_u16()));
+    }
+    let v: serde_json::Value = resp.json().await.ok()?;
+    let stats = &v["data"]["attributes"]["last_analysis_stats"];
+    let n = |k: &str| stats[k].as_u64().unwrap_or(0) as u32;
+    let (malicious, suspicious, undetected, harmless) = (n("malicious"), n("suspicious"), n("undetected"), n("harmless"));
+    Some(downloads::VirusTotal { state: if malicious > 0 || suspicious > 0 { "suspect".into() } else { "clean".into() }, malicious, suspicious, undetected, harmless, total: malicious + suspicious + undetected + harmless, message: None })
 }
 
 #[derive(Deserialize)]
@@ -4665,6 +4742,7 @@ impl App {
         // Network settings must be in place before the HTTP client is built.
         crate::net::set_proxy(&settings.proxy_url);
         downloads::configure(&settings.gh_mirrors, &settings.network_mode);
+        crate::translate::configure_baidu(&settings.baidu_app_id, &settings.baidu_api_key);
         // A new install has nothing to catch up on; release notes show after updates only.
         if !agent && !settings.onboarded && settings.seen_notes.is_empty() {
             settings.seen_notes = env!("CARGO_PKG_VERSION").into();
@@ -5517,7 +5595,7 @@ pub fn run() {
     app.setup(|app| Ok(setup(app.handle())?))
         .invoke_handler(tauri::generate_handler![
             boot, dismiss_notice, save_settings, allow_program, find_folders, catalogue, catalogue_kept, verify_listings, releases, readme, pictures, precheck, translate_text, translate_many, translate_probe, mcp_clients, mcp_connect, mcp_disconnect, add_link, remove_link,
-            download, site_open, site_close, site_say, site_pick, list_downloads, download_action, prepare, choose, discard, install, installed, still_works, uninstall_preview,
+            download, site_open, site_close, site_say, site_pick, list_downloads, download_action, download_verify, prepare, choose, discard, install, installed, still_works, uninstall_preview,
             uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, keys_switch, keys_in_game, keyboard, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
             purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, defender_update, open_protection_history, restart_app, reveal,
             start_game, save_list, save_now, save_restore, save_forget, mod_sets, set_action, hunt_state, hunt_action, last_crash, undo_since, last_played,
@@ -6283,7 +6361,7 @@ mod tests {
         let (data, file) = (t.path().join("data"), t.path().join("m.luau"));
         fs::create_dir_all(&data).unwrap();
         fs::write(&file, "x").unwrap();
-        let item = downloads::Item { id: "1".into(), info: ModInfo::default(), version: None, file: "m.luau".into(), url: "https://x/m.luau".into(), path: file.clone(), sha256: Some("ab".into()), size: 1, received: 1, state: downloads::State::Done, error: None, speed: 0, etag: None, added: String::new() };
+        let item = downloads::Item { id: "1".into(), info: ModInfo::default(), version: None, file: "m.luau".into(), url: "https://x/m.luau".into(), path: file.clone(), sha256: Some("ab".into()), size: 1, received: 1, state: downloads::State::Done, error: None, speed: 0, etag: None, added: String::new(), actual_sha256: None, hash_check: None, scan: None, threat: None, virustotal: None };
         fsx::write_json(&data.join("downloads.json"), &[item]).unwrap();
         let app = App::open(data, false, &|| Box::new(|_| {})).unwrap();
         fs::remove_file(file).unwrap();

@@ -27,6 +27,8 @@ export function NetworkSettings() {
   const [mirrors, setMirrors] = useState<string[]>(saved);
   const [mode, setMode] = useState(set.networkMode ?? "auto");
   const [proxy, setProxy] = useState(set.proxyUrl ?? "");
+  const [vtKey, setVtKey] = useState(set.virusTotalKey ?? "");
+  const [packServer, setPackServer] = useState(set.modpacksServer ?? "");
   const [add, setAdd] = useState("");
   const [tests, setTests] = useState<MirrorTest[] | null>(null);
   const [testing, setTesting] = useState(false);
@@ -37,6 +39,8 @@ export function NetworkSettings() {
     setMirrors(next);
     setMode(s.boot.settings.networkMode ?? "auto");
     setProxy(s.boot.settings.proxyUrl ?? "");
+    setVtKey(s.boot.settings.virusTotalKey ?? "");
+    setPackServer(s.boot.settings.modpacksServer ?? "");
   }, [s.boot.settings, s.boot.defaultMirrors]);
 
   const save = async (p: Partial<Settings>, done?: string) => {
@@ -169,6 +173,43 @@ export function NetworkSettings() {
         </div>
         <p className="soft">代理设置保存后需要重启管理器才会对所有请求生效。</p>
         <Restart />
+      </section>
+
+      <section className="panel">
+        <h2>下载验证</h2>
+        <p className="soft">
+          每个下载完成后都会自动记录实际 SHA-256 并用 Windows Defender 扫描；如果发布方公布了哈希会自动比对，发现不一致或报毒时禁止安装。填写 VirusTotal API Key（官网免费注册即可）后，还会用 SHA-256 查询 70+ 家引擎的报毒结果——只查询哈希，不上传文件，密钥只保存在本机。
+        </p>
+        <div className="mirror-add">
+          <input value={vtKey} type="password" onChange={(e) => setVtKey(e.target.value)} placeholder="VirusTotal API Key（可选）" spellCheck={false} autoComplete="off" />
+          <Button kind="main" disabled={busy === "save"} onClick={() => void save({ virusTotalKey: vtKey.trim() }, "VirusTotal 配置已保存")}>
+            保存 VirusTotal 配置
+          </Button>
+          {vtKey && (
+            <Button kind="quiet" onClick={() => { setVtKey(""); void save({ virusTotalKey: "" }, "已关闭 VirusTotal 查询"); }}>
+              清空
+            </Button>
+          )}
+        </div>
+        <p className="soft">Windows Defender 扫描结果会显示在「下载」页每个完成文件的校验区；重新校验按钮可以随时再次检查。</p>
+      </section>
+
+      <section className="panel">
+        <h2>社区模组包服务器（镜像）</h2>
+        <p className="soft">
+          社区模组包默认从 Cloudflare Workers（palm-modpacks.palm-mods.workers.dev）读取，中国大陆网络通常无法直连，会显示「模组包服务器无法连接」。如果你有可用的镜像或反向代理地址，填在这里即可切换；留空则使用默认服务器。
+        </p>
+        <div className="mirror-add">
+          <input value={packServer} onChange={(e) => setPackServer(e.target.value)} placeholder="例如 https://你的中继域名（可留空）" spellCheck={false} />
+          <Button kind="main" disabled={busy === "save"} onClick={() => void save({ modpacksServer: packServer.trim().replace(/\/+$/, "") }, "模组包服务器已保存")}>
+            保存模组包服务器
+          </Button>
+          {packServer && (
+            <Button kind="quiet" onClick={() => { setPackServer(""); void save({ modpacksServer: "" }, "已恢复默认模组包服务器"); }}>
+              恢复默认
+            </Button>
+          )}
+        </div>
       </section>
     </>
   );

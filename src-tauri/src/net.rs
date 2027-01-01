@@ -331,6 +331,22 @@ impl Net {
 
     /// `None` means "not modified".
     async fn fetch(&self, url: &str, etag: Option<&str>, max: usize) -> Result<Option<(Vec<u8>, Option<String>)>> {
+        // GitHub attachment images redirect to S3, which is very slow from mainland networks.
+        // Prefer the small WebP copy our GitHub Actions mirrors into docs/image-mirror; fall back to the original.
+        if let Some(mirror) = picture_mirror(url)
+            && let Ok(resp) = self.client.get(&mirror).timeout(Duration::from_secs(12)).send().await
+            && resp.status().is_success()
+            && let Ok(bytes) = resp.bytes().await
+            && !bytes.is_empty()
+            && bytes.len() <= max
+            && picture_bytes(&bytes)
+        {
+            return Ok(Some((bytes.to_vec(), None)));
+        }
+        self.fetch_direct(url, etag, max).await
+    }
+
+    async fn fetch_direct(&self, url: &str, etag: Option<&str>, max: usize) -> Result<Option<(Vec<u8>, Option<String>)>> {
         let host = reqwest::Url::parse(url)?.host_str().unwrap_or_default().to_string();
         if let Some(why) = self.waiting(&host) {
             bail!(why);
@@ -452,6 +468,27 @@ impl Net {
             std::fs::remove_dir_all(&self.dir)?;
         }
         Ok(())
+    }
+}
+
+/// Our mirror of GitHub user-attachment previews (docs/image-mirror/<sha256[:16]>.webp).
+fn picture_mirror(url: &str) -> Option<String> {
+    let u = reqwest::Url::parse(url).ok()?;
+    if u.host_str() != Some("github.com") || !u.path().starts_with("/user-attachments/") {
+        return None;
+    }
+    let digest = Sha256::digest(url.as_bytes());
+    let hash = hex::encode(&digest[..8]);
+    Some(format!("https://raw.githubusercontent.com/xie2582029488/GTA6ModManager/main/docs/image-mirror/{hash}.webp"))
+}
+
+fn picture_bytes(b: &[u8]) -> bool {
+    match b.get(..12) {
+        Some([0x89, b'P', b'N', b'G', ..])
+        | Some([0xFF, 0xD8, ..])
+        | Some([b'G', b'I', b'F', ..])
+        | Some([b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P']) => true,
+        _ => b[..b.len().min(4096)].windows(4).any(|w| w == b"<svg"),
     }
 }
 
