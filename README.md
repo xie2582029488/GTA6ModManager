@@ -2,9 +2,14 @@
 
 面向 GTA VI PC 运行器（Tequila、Suspect、Shadder、LMB、Vodka Continued 等）的模组管理器：找模组、对照你的环境做检查、一键安装、管理按键与更新。
 
+![GTA6 模组管理器主页](docs/readme/v0.6.4-home.png)
+
 - **作者**：孤独的狼
-- **版本**：0.1.0（从 0.1.0 重新开始计数）
+- **版本**：0.6.4（完整更新日志见 [CHANGELOG.md](CHANGELOG.md)，软件内「更新日志」同步显示）
 - **许可**：MIT（见 [LICENSE](LICENSE)）
+- **仓库**：<https://github.com/xie2582029488/GTA6ModManager>
+
+> 当前进度：0.6.4 为最新版本。GitHub **Releases 暂未发布**，等后续统一打 Windows 安装包（NSIS）时再发布到 Releases 并启用自动更新。
 
 ## 原作者声明
 
@@ -12,34 +17,57 @@
 
 - 原项目：Palm（仓库：<https://github.com/signup098ezxs/Palm>，原 README 存档于 [README.Palm.md](README.Palm.md)）
 - 原作者与贡献者：Palm 项目作者，以及包括 **Stefan Knaak（[@corgan2222](https://github.com/corgan2222)）** 在内的各位贡献者；原项目采用 MIT 许可证，本软件保留原版权声明并同样以 MIT 许可发布。
-- 本版本由 **孤独的狼** 修改维护：改名换品牌、重写更新日志、增加实时翻译、新模组来源等（详见下方更新日志与 `src/changelog.ts`）。
+- 本版本由 **孤独的狼** 修改维护：改名换品牌、全新 Logo 与界面、版本号规则、模组市场与翻译、下载加速、启动前体检、更新回滚、加载顺序、配置档等（详见 [CHANGELOG.md](CHANGELOG.md)）。
 
-## 0.1.0 更新日志
+## 功能一览
 
-**第一个版本** · 作者：孤独的狼
+### 模组市场与模组来源
+- 内置 **PortWatch、GitHub、GTA6-Mods.io、GTA6-Mods.fr、GTAHub、aVIary、LibertyCity、ViceMods、Vre+（vreone.cn，Tequila 中文社区）** 9 个模组来源；保留分类、适用启动器、前置与冲突信息。
+- **自定义来源**：设置 → 模组来源 → 添加来源，填名称和 JSON 地址即可接入自己的模组列表。
+- 来源默认 **每 1 小时** 自动重读；可在来源页把读取间隔改为 15 分钟 / 30 分钟 / 1 小时 / 2 小时 / 6 小时 / 12 小时 / 每天，改完立即生效。
+- **慢源自动择优**：上次真实读取超过 8 秒的来源在自动刷新时直接走本地缓存，不拖慢其它来源，并标出「慢源 / 已用缓存」。
+- 模组图片多通道并行加载；图片与翻译结果缓存在本地。
 
-### 改头换面
-- 软件更名为「GTA6 模组管理器」，侧边栏、启动画面、关于页、日志、诊断与 MCP 服务里不再出现旧名字。
-- 版本号从 0.1.0 重新计数；作者署名 **孤独的狼**，关于页与首次启动提示里声明原作者。
-- 更新日志换成自己的（`src/changelog.ts`）。
+### 实时翻译（6 个引擎）
+- 模组名称、简介、版本与文件（改动说明）、检查页条目都支持实时翻译成中文。
+- 简介里的「切换翻译引擎」会显示每个引擎的连接/响应速度；可选 **自动（最快）** 或 Bing / Bing 全球 / 彩云小译 / 有道 / MyMemory / Google 共 6 个引擎。
+- 「自动」会持续记录每个引擎每次的耗时，始终挑最快能应答的引擎；长文按段落 8 路并行翻译，代码块、链接与 Tequila / VISE / Vodka 等专名原样保留。
 
-### 全新界面
-- Vice City 霓虹日落 × 液态玻璃主题与新 VI 图标；修复设置里的配色切换（日落 / 海洋 / 兰紫 / 树叶 / 金色 / 火烈鸟 / 余烬 / 薄荷 / 天空 / 银色 共 10 套真正生效）。
-- 安装包页面、按键说明页的键盘热力图与按键反查。
+### 安装、卸载与改键
+- 模组一键安装 / 一键卸载，可单独启用或禁用模组。
+- 改键：显示每个模组的按键说明、实时冲突预检、按键录制与写回配置；按键说明页提供键盘热力图与按键反查（哪些模组占用了某个键）。
+- 前置依赖检测与冲突检测；一键关闭全部模组、保存为组合。
+- 模组一键更新：有新版本红点提示，更新前自动打包旧版快照，出错或更新后可一键回滚。
 
-### 发现页与模组来源
-- 新增来源 **Vre+**（`vreone.cn`，Tequila 中文社区模组列表）。
-- 新增「自定义来源」：设置 → 模组来源 → 添加来源，填名称和 JSON 地址即可接入自己的列表。
-- 修复 ViceMods 改版后读到 0 个的问题；修复发现页配图与读取失败提示；模组名 / 简介中文翻译与全部来源的配图加载。
+### 下载
+- 下载队列：进度显示、暂停 / 继续、取消、重试、清空已完成，支持把本地下载的模组包拖进窗口导入。
+- 4 MB 以上文件自动 4 段并行下载、断点续传、SHA-256 校验；下载限速可选不限速 / 500 KB/s / 1 MB/s / 2 MB/s / 5 MB/s / 10 MB/s。
+- **GitHub 加速**：GitHub 发布文件下载前并行探测直连与 10 个 GitHub 加速镜像，哪条线路最快返回真实文件就先走哪条；多段并行与断点续传同样走选中的线路。
 
-### 实时翻译
-- 简介、版本与文件（改动内容）、检查页条目全部支持实时译成中文：Bing → 彩云小译 → 有道 → MyMemory 四个引擎依次兜底。
-- 翻译中、翻译失败都先显示原文，绝不留白；代码块、链接与 Tequila / VISE / Vodka Continued 等专名原样保留；译文缓存在本地。
-- GTA6-Mods.io 的模组现在读取页面「About this mod」全文作为简介；Vre+ 与自定义来源直接显示列表里的中文说明。
+### 启动前体检与崩溃归因
+- 点「启动游戏」先弹体检窗口，逐项检查：游戏目录、游戏文件（主程序 + RPF 数量）、系统运行库（VC++ / DirectX 12）、脚本钩子（VISE / ViceHook 等）、加载顺序冲突、启动器版本；全绿才放行，可「一键修复」可自动修复项。
+- 崩溃归因：读取崩溃日志与最近改动，提示「疑似 XXX 模组」并支持「隔离 XXX 并重试」（自动关闭点名模组后重新启动游戏）。
 
-### AI 智能体
-- 设置 → AI 智能体 新增「一键连接」：自动写入 Claude Desktop、Cursor、Windsurf、VS Code、Cline 的 MCP 配置并打开连接开关，也能一键断开；豆包等客户端复制 JSON 手动粘贴。
-- 新增 MCP 使用教程；MCP 服务名改为 `gta6modmanager`：
+### 加载顺序与依赖图
+- 拖拽或上下箭头调整加载先后；自动读取依赖关系（加载于其后 / 被谁需要 / 缺少的前置）。
+- 循环依赖红色报警，缺少前置 / 前置被关闭黄色提醒；可「自动开启前置」与「按依赖自动排序」。
+
+### 配置档（Preset）
+- 把当前启用的模组、加载顺序、键位（bindings.ini）与画质设置（Tequila settings.ini）保存成一份配置档，帧率优先 / 画质优先 / 剧情等一键切换。
+- 可生成 **分享码** 发给好友，对方粘贴导入即可复用；没装的模组会列出来。
+
+### 界面与桌面体验
+- Vice City 霓虹日落 × 液态玻璃风格；**14 套配色**（日落、海洋、兰紫、棕榈叶、金色、火烈鸟、余烬、薄荷、天空、银色、霓虹、极光、暗红、冰蓝），强调色、描边、光晕与 Logo 同步变色。
+- 自有标志 **「一气 G6」**：单线连笔的 G6 玻璃徽标，标题栏、侧栏、启动画面、欢迎卡、设置向导、关于与更新界面统一使用，并随主题配色变色。
+- 界面缩放 90% / 100% / 110% / 125% / 150%；全局热键呼出窗口（Ctrl+Alt+G 等）；关闭窗口最小化到托盘；开机自启；界面音效与减少动画开关。
+
+### 模组健康度
+- 模组市场与详情页显示「稳定 / 实验」标签并给出原因（版本号、上架时间、崩溃记录等）。
+- 详情页可本地自评「运行稳定 / 帧率下降 / 导致崩溃」，只保存在本机，用来生成健康度标签。
+
+### AI 智能体（MCP）
+- 设置 → AI 智能体 → **一键连接**：按钮弹出窗口，自动识别本机 AI 软件（Claude Desktop、Cursor、Windsurf、VS Code、Cline、豆包、Cherry Studio、Chatbox、Claude Code 等），勾选后批量写入 MCP 配置并记住选择；只支持粘贴 JSON 的软件可在窗口里直接「复制 JSON」。
+- MCP 服务名 `gta6modmanager`，通过 stdio 启动：
 
 ```json
 {
@@ -52,6 +80,8 @@
 }
 ```
 
+（`command` 换成你自己的 `GTA6ModManager.exe` 路径；软件内「AI 智能体」页可以一键生成。）
+
 ## 从源码构建
 
 需要 Node.js、Rust 工具链与 Tauri 2 依赖（Windows 上为 WebView2）。
@@ -63,32 +93,66 @@ npx tauri build --no-bundle        # 产物：src-tauri\target\release\palm.exe
 Copy-Item src-tauri\target\release\palm.exe GTA6ModManager.exe -Force
 ```
 
+重新生成图标（改动 `src/logo.svg` 后）：
+
+```powershell
+npm i --no-save @resvg/resvg-js
+node scripts/make-icons.mjs        # 生成 src-tauri/icons 下的 png / ico / icns
+```
+
 数据目录：`%APPDATA%\app.gta6modmanager`（为兼容旧数据保留原目录名）。
 
 ## 目录结构（主要）
 
 ```
 src/                     React + TypeScript 界面
-  changelog.ts           本软件的更新日志
+  changelog.ts           本软件的更新日志（软件内显示）
+  Logo.tsx               自有标志「一气 G6」（随主题配色变色）
+  Preflight.tsx          启动前体检窗口
+  health.ts              模组健康度判定
   live.ts                实时翻译前端钩子（简介 / 版本与文件 / 检查）
-  pages/                 各个页面（发现、详情、设置、AI 智能体…）
-src-tauri/src/           Rust 后端
-  translate.rs           多引擎实时翻译（Bing / 彩云 / 有道 / MyMemory）
-  mcp.rs                 MCP 一键连接：写入各 AI 客户端的配置
-  sources/jsonlist.rs    Vre+ 与自定义来源（JSON 列表）
-  sources/…              其余模组来源
-  agent.rs               --mcp / --json（AI 智能体与脚本接口）
+  pages/                 各个页面（模组市场、详情、设置、AI 智能体、加载顺序、配置档…）
+src-tauri/
+  icons/                 应用图标（由 scripts/make-icons.mjs 生成）
+  src/
+    downloads.rs         下载队列、分段并行、断点续传与 GitHub 加速镜像择优
+    translate.rs         多引擎实时翻译（Bing / 彩云 / 有道 / MyMemory / Google）
+    order.rs             加载顺序与依赖图
+    presets.rs           配置档与分享码
+    hotkey.rs            全局热键
+    preflight.rs         启动前体检
+    mcp.rs               MCP 一键连接：写入各 AI 客户端的配置
+    sources/             各模组来源（含 jsonlist.rs：Vre+ 与自定义来源）
+    agent.rs             --mcp / --json（AI 智能体与脚本接口）
 ```
 
 ## 发布与自动更新（GitHub Actions）
 
-仓库自带 `.github/workflows/release.yml`：推一个 `v*` 标签就自动在 Windows 上构建 NSIS 安装包、生成更新签名文件 `latest.json`，并创建一份草稿 Release；到 Releases 里点「Publish release」后，客户端就会从 `https://github.com/xie2582029488/GTA6ModManager/releases/latest/download/latest.json` 收到更新。版本号在 `src-tauri/Cargo.toml`、`package.json`、`src-tauri/tauri.conf.json` 中的 `version` 与 `src/changelog.ts` 同步维护。
+仓库自带 `.github/workflows/release.yml`：推一个 `v*` 标签会自动在 Windows 上构建 NSIS 安装包、生成更新签名文件 `latest.json` 并创建 Release。**目前尚未发布任何 Release**，等统一打安装包时再按下面的步骤发布；发布后客户端才会从 `https://github.com/xie2582029488/GTA6ModManager/releases/latest/download/latest.json` 收到更新。
 
 首次配置（只做一次）：
 
 1. 生成一对更新签名密钥：`npx tauri signer generate -w %USERPROFILE%\.tauri\gta6modmanager.key`（会提示设置私钥密码）。
-2. 把输出的**公钥**填进 `src-tauri/tauri.conf.json` → `plugins.updater.pubkey`（换掉原来的）。
-3. 在 GitHub 仓库 Settings → Secrets and variables → Actions 新建两个 Secret：`TAURI_SIGNING_PRIVATE_KEY`（`gta6modmanager.key` 文件全文，或 `gta6modmanager.key.pub` 旁边的私钥内容）与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（第 1 步设的密码）。
-4. 发版：`git tag v0.3.0 && git push origin v0.3.0`，等 Actions 跑完到 Releases 里发布草稿。
+2. 把输出的**公钥**填进 `src-tauri/tauri.conf.json` → `plugins.updater.pubkey`。
+3. 在 GitHub 仓库 Settings → Secrets and variables → Actions 新建两个 Secret：`TAURI_SIGNING_PRIVATE_KEY`（私钥文件全文）与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（第 1 步设的密码）。
+4. 发版：`git tag v0.6.4 && git push origin v0.6.4`，等 Actions 跑完自动发布 Release。
 
-说明：私钥只存在你本地与仓库 Secrets 里，绝不提交进仓库（`.gitignore` 已排除 `*.key`）；客户端只接受用对应私钥签名过的更新包。0.x 版本会忽略旧仓库遗留的 1.x 发布，只认 0.x（以及将来 1.x 之后同线的）本仓库发布。
+版本号按内容累计：从 `0.1.0` 起步，每新增 1 个功能或修复 1 个问题记 `0.0.1`，满 5 项进 `0.1.0`。版本号在 `src-tauri/Cargo.toml`、`package.json` 与 `src/changelog.ts` 三处同步维护。
+
+## 更新日志
+
+完整更新日志见 [CHANGELOG.md](CHANGELOG.md)。各版本摘要：
+
+| 版本 | 内容 |
+|---|---|
+| [0.6.4](CHANGELOG.md#064---2027-01-02) | 新标志「一气 G6」上线：方案 A 单线连笔徽标替换全软件 Logo 与全套应用图标；更新仓库介绍与独立更新日志 |
+| [0.6.3](CHANGELOG.md#063---2027-01-02) | 修复 GitHub 下载超时（10 个镜像并行探测择优）；主页旧日落棕榈插画换成自有 Logo；版本号按内容重算 |
+| [0.6.1](CHANGELOG.md#061---2027-01-02) | 更新回滚、启动前体检 + 一键修复、加载顺序与依赖图、配置档与分享码、慢源自动择优、全局热键、健康度标签 |
+| [0.4.4](CHANGELOG.md#044---2027-01-02) | 翻译引擎切换与测速（自动选最快 + 6 引擎）、全新 G6 标志随配色变色、AI 一键连接弹窗、关于页自有仓库链接 |
+| [0.3.4](CHANGELOG.md#034---2027-01-02) | 界面缩放、4 套新配色、托盘最小化、开机自启、下载限速、崩溃一键隔离重试、来源测速、GitHub Actions 发布流水线 |
+| [0.2.1](CHANGELOG.md#021---2027-01-02) | 「发现」更名模组市场、来源默认 1 小时自动刷新且可设间隔、图片 / 翻译 / 大文件下载全面提速 |
+| [0.1.0](CHANGELOG.md#010---2027-01-02) | 第一个版本：去旧品牌、自有更新日志、液态玻璃界面、Vre+ 与自定义来源、实时翻译、MCP 一键连接 |
+
+## 致谢
+
+感谢开源项目 [Palm](https://github.com/signup098ezxs/Palm) 及其作者与贡献者打下的基础；感谢各模组来源与模组作者的分享。

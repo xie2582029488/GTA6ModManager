@@ -5,6 +5,21 @@ export type Change = { version: string; date: string; notes: string };
 /** Newest first. `version` matches the build's version so the running version is shown first. */
 export const CHANGELOG: Change[] = [
   {
+    version: "0.6.4",
+    date: "2027-01-02",
+    notes: `**新标志「一气 G6」上线 · 0.6.4**
+
+> 版本号：本轮 +1 项功能（+0.0.1），0.1.0 起累计 29 项 → 0.6.4。
+
+### 全新自有标志
+- 按确认的方案 A「一气 G6 · 单线连笔」重做标志：把字母 G 与数字 6 的圆环合成一笔——右上方扬起的弧线是 6 的起笔，下半环收成 G 的横杠；深墨玻璃圆角底 + 一圈极细主题色描边 + 顶部高光，单线圆头笔画缩到 24px 仍然清楚。
+- 全软件统一换新：标题栏、侧栏、启动画面、欢迎卡、设置向导、关于与更新界面全部使用新标志，并跟随设置里的主题配色实时变色。
+- 应用图标同步重绘：窗口 / 任务栏 / 系统托盘图标（.ico）、安装包与 Windows 商店图标（.png）、macOS 图标（.icns）全部换成「一气 G6」。
+
+### 仓库介绍
+- 更新 GitHub 仓库介绍（README）与独立更新日志（CHANGELOG.md），补齐 0.1.0 到 0.6.4 的全部功能与版本记录。安装包与 GitHub Releases 待后续统一打包时发布。`,
+  },
+  {
     version: "0.6.3",
     date: "2027-01-02",
     notes: `**GitHub 下载加速 · 主页新标志 · 版本号重算 · 0.6.3**

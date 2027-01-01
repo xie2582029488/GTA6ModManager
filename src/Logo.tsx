@@ -1,7 +1,8 @@
 import { useId } from "react";
 
 /**
- * Our own mark: a glass tile bearing the G6 monogram. Everything coloured is painted with the
+ * Our own mark, plan A "One-stroke G6": a glass tile bearing a G whose ring opens into the
+ * rising stroke of a 6, drawn in one continuous line. Everything coloured is painted with the
  * accent variables, so the mark changes with the theme picked in Settings, Look and sound.
  */
 export function Logo({ size = 24, className, title }: { size?: number; className?: string; title?: string }) {
@@ -23,25 +24,23 @@ export function Logo({ size = 24, className, title }: { size?: number; className
       <defs>
         <linearGradient id={stroke} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="var(--accent)" />
-          <stop offset="0.5" stopColor="var(--accent-2)" />
-          <stop offset="1" stopColor="var(--accent)" />
+          <stop offset="1" stopColor="var(--accent-2)" />
         </linearGradient>
         <linearGradient id={tile} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#1c1638" />
-          <stop offset="1" stopColor="#0b1024" />
+          <stop offset="0" stopColor="#1d1a2c" />
+          <stop offset="1" stopColor="#0a0b12" />
         </linearGradient>
-        <radialGradient id={tint} cx="0.5" cy="0.18" r="0.8">
-          <stop offset="0" stopColor="var(--accent)" stopOpacity="0.42" />
+        <radialGradient id={tint} cx="0.5" cy="0.1" r="0.9">
+          <stop offset="0" stopColor="var(--accent)" stopOpacity="0.24" />
           <stop offset="1" stopColor="var(--accent)" stopOpacity="0" />
         </radialGradient>
       </defs>
-      <rect x="4" y="4" width="120" height="120" rx="30" fill={`url(#${tile})`} />
-      <rect x="4" y="4" width="120" height="120" rx="30" fill={`url(#${tint})`} />
-      <rect x="4" y="4" width="120" height="120" rx="30" fill="none" stroke={`url(#${stroke})`} strokeOpacity="0.75" strokeWidth="3.5" />
-      <g fill="none" stroke={`url(#${stroke})`} strokeWidth="13" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M66 45.5 A24.5 24.5 0 1 0 67.5 79 L67.5 65.5 L51 65.5" />
-        <path d="M108 40 C92 46 78 60 78 78" />
-        <circle cx="92" cy="78" r="16" />
+      <rect x="4" y="4" width="120" height="120" rx="31" fill={`url(#${tile})`} />
+      <rect x="4" y="4" width="120" height="120" rx="31" fill={`url(#${tint})`} />
+      <rect x="4.8" y="4.8" width="118.4" height="118.4" rx="30.2" fill="none" stroke={`url(#${stroke})`} strokeOpacity="0.55" strokeWidth="1.7" />
+      <path d="M27 9.5 H101" stroke="rgb(255 255 255 / 0.14)" strokeWidth="1.3" strokeLinecap="round" />
+      <g transform="translate(-4 1)" fill="none" stroke={`url(#${stroke})`} strokeWidth="10.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M99 24 C94 35 84 47 64 49 A27 27 0 1 0 91 76 L69 76" />
       </g>
     </svg>
   );
