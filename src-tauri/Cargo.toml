@@ -1,6 +1,6 @@
 [package]
 name = "palm"
-version = "0.6.4"
+version = "0.9.0"
 edition = "2024"
 authors = ["孤独的狼"]
 license = "MIT"
@@ -22,7 +22,7 @@ hex = "0.4.3"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 imagesize = "0.15.0"
 regex = "1.13.2"
-reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "stream", "json", "gzip", "http2", "charset"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "stream", "json", "gzip", "http2", "charset", "socks"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sevenz-rust2 = "0.28.0"
@@ -30,6 +30,7 @@ sha2 = "0.11.3"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "disk"] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "fs", "io-util", "sync", "time", "macros"] }

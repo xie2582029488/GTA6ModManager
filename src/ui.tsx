@@ -10,7 +10,7 @@ import { healthName, healthOf } from "./health";
 import { named, said } from "./modtext";
 import { play } from "./sound";
 
-export type Page = "home" | "discover" | "modpacks" | "installed" | "packages" | "downloads" | "runners" | "keys" | "help" | "settings";
+export type Page = "home" | "discover" | "modpacks" | "installed" | "packages" | "downloads" | "runners" | "keys" | "help" | "settings" | "ai";
 
 export type Store = {
   boot: Boot;
@@ -48,6 +48,12 @@ export type Store = {
   stepMod: (uid: string) => void;
   jobs: Record<string, Job>;
   install: (t: Target) => void;
+  /** Same as install, but resolves to whether it finished; used by the built-in AI assistant. */
+  installWait: (t: Target) => Promise<boolean>;
+  /** Watched (favourited or listed) mods whose version changed since the user last saw them. */
+  watchUpdates: { uid: string; name: string; was: string; now: string }[];
+  /** Mark watched mods as seen (all by default), saving the current versions. */
+  markWatchSeen: (uids?: string[]) => Promise<void>;
   /** The modpack being installed, and how to start one. */
   packs: ReturnType<typeof usePacks>;
   /** Install the version these mods had once more, one after the other, because files of theirs are gone. */

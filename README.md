@@ -5,11 +5,11 @@
 ![GTA6 模组管理器主页](docs/readme/v0.6.4-home.png)
 
 - **作者**：孤独的狼
-- **版本**：0.6.4（完整更新日志见 [CHANGELOG.md](CHANGELOG.md)，软件内「更新日志」同步显示）
+- **版本**：0.9.0（完整更新日志见 [CHANGELOG.md](CHANGELOG.md)，软件内「更新日志」同步显示）
 - **许可**：MIT（见 [LICENSE](LICENSE)）
 - **仓库**：<https://github.com/xie2582029488/GTA6ModManager>
 
-> 当前进度：0.6.4 为最新版本。GitHub **Releases 暂未发布**，等后续统一打 Windows 安装包（NSIS）时再发布到 Releases 并启用自动更新。
+> 当前进度：0.9.0 为最新版本。从 0.9.0 起提供 **Windows 安装包（NSIS）与自动更新**，到 [Releases](https://github.com/xie2582029488/GTA6ModManager/releases) 下载安装包即可；已安装的旧版本启动时会检查本仓库的 Release 并提示更新。
 
 ## 原作者声明
 
@@ -61,9 +61,36 @@
 - 自有标志 **「一气 G6」**：单线连笔的 G6 玻璃徽标，标题栏、侧栏、启动画面、欢迎卡、设置向导、关于与更新界面统一使用，并随主题配色变色。
 - 界面缩放 90% / 100% / 110% / 125% / 150%；全局热键呼出窗口（Ctrl+Alt+G 等）；关闭窗口最小化到托盘；开机自启；界面音效与减少动画开关。
 
-### 模组健康度
-- 模组市场与详情页显示「稳定 / 实验」标签并给出原因（版本号、上架时间、崩溃记录等）。
+### 模组健康度与社区汇总
+- 模组市场与详情页显示「稳定 / 实验」标签并给出原因（版本号、上架时间、崩溃记录、社区反馈等）。
 - 详情页可本地自评「运行稳定 / 帧率下降 / 导致崩溃」，只保存在本机，用来生成健康度标签。
+- **社区健康度**（设置 → 社区健康度）：填写汇总 JSON 地址并同步，或导入本地汇总文件，详情页会显示社区稳定率 / 帧率下降 / 崩溃比例并参与健康度判定；可导出自己的匿名自评贡献（仅模组 uid 与三档评价），程序不会自动上传。
+
+### 内置 AI 助手（新页面）
+![AI 助手](docs/readme/v0.9.0-ai.png)
+
+- 侧栏「AI 助手」：右上角「AI 配置」可选择 DeepSeek / OpenAI / 通义千问 / Kimi / 硅基流动 / 自定义 OpenAI 兼容接口，填入模型与自己的 API Key（只存本机）；支持「测试连接」。
+- 多步工具调用（ReAct）：搜索模组市场、查看模组详情与按键、列出已装模组、查看状态、安装模组、启用/禁用、修改按键绑定、翻译文本、读取日志诊断、列出/应用配置档、打开页面。
+- 直接说「帮我装个最流畅的画质模组」会自动搜索→挑选→安装；「把 ViceHook 的菜单键改成 F9」会先查按键表再写回配置。对话保存在本机，工具执行轨迹可展开查看。
+
+### 下载与网络（设置 → 下载与网络）
+![下载与网络](docs/readme/v0.9.0-network.png)
+
+- **GitHub 加速线路可管理**：增删镜像（可只填域名）、置顶、恢复默认、一键测速（直连与每个镜像的可用性、延迟、速度）；线路模式可选「自动（直连 + 镜像择优）/ 仅直连 / 仅用镜像」。
+- **应用级代理**：支持 `http://`、`https://`、`socks5://`、`socks5h://`，下载、来源读取、翻译、图片与 AI 助手统一走代理；保存后重启生效。
+
+### 翻译中心（设置 → 翻译中心）
+- **术语表**：固定车型、人名、枪名、任务名、启动器名的统一译法，整词匹配并应用到机器译文；支持增删改与 JSON 导入导出。
+- **译文纠正与对照**：列出已翻译内容（原文 + 译文），可手工修改覆盖自动翻译并随时还原；模组详情的简介 / 更新说明新增「原文对照」并排查看；可一键清空机器翻译缓存（保留术语表与手工译文）。
+
+### 数据迁移与存储（设置 → 备份）
+- **个人资料包**：一键导出 / 导入设置与外观、模组来源、收藏与列表、备注、配置档、加载顺序、健康度自评、术语表与手工译文、网络与 AI 配置（不含 API Key 与本机路径）。
+- **存储占用面板**：统计下载文件、安装备份、图片与来源缓存、翻译缓存、报告草稿、日志的大小与文件数，支持安全清理。
+
+### 关注更新、系统通知与托盘
+- 收藏与自定义列表里的模组也纳入更新关注：版本变化后在主页提示「关注的模组有新版本」，打开详情或点「全部知道了」后消除。
+- Windows 系统通知：下载完成、已装模组出现更新、关注的模组有新版本时提醒。
+- 托盘增强：显示可更新数量与下载状态，新增「启动前体检」「切换配置档」子菜单、「暂停全部下载 / 继续全部下载」。
 
 ### AI 智能体（MCP）
 - 设置 → AI 智能体 → **一键连接**：按钮弹出窗口，自动识别本机 AI 软件（Claude Desktop、Cursor、Windsurf、VS Code、Cline、豆包、Cherry Studio、Chatbox、Claude Code 等），勾选后批量写入 MCP 配置并记住选择；只支持粘贴 JSON 的软件可在窗口里直接「复制 JSON」。
@@ -115,8 +142,13 @@ src/                     React + TypeScript 界面
 src-tauri/
   icons/                 应用图标（由 scripts/make-icons.mjs 生成）
   src/
-    downloads.rs         下载队列、分段并行、断点续传与 GitHub 加速镜像择优
-    translate.rs         多引擎实时翻译（Bing / 彩云 / 有道 / MyMemory / Google）
+    downloads.rs         下载队列、分段并行、断点续传、GitHub 加速镜像择优与镜像测速
+    translate.rs         多引擎实时翻译 + 术语表 + 手工译文覆盖
+    aichat.rs            内置 AI 助手：转发 OpenAI 兼容接口
+    community.rs         社区健康度汇总解析、合并与贡献导出
+    profile.rs           个人资料包导出/导入、存储占用统计与安全清理
+    extras.rs            v0.9 新增命令（网络、翻译中心、资料包、社区、AI、通知）
+    net.rs               网络客户端（代理）与磁盘缓存
     order.rs             加载顺序与依赖图
     presets.rs           配置档与分享码
     hotkey.rs            全局热键
@@ -128,14 +160,12 @@ src-tauri/
 
 ## 发布与自动更新（GitHub Actions）
 
-仓库自带 `.github/workflows/release.yml`：推一个 `v*` 标签会自动在 Windows 上构建 NSIS 安装包、生成更新签名文件 `latest.json` 并创建 Release。**目前尚未发布任何 Release**，等统一打安装包时再按下面的步骤发布；发布后客户端才会从 `https://github.com/xie2582029488/GTA6ModManager/releases/latest/download/latest.json` 收到更新。
+仓库自带 `.github/workflows/release.yml`：推一个 `v*` 标签会自动在 Windows 上构建 NSIS 安装包、生成更新签名文件 `latest.json` 并创建 Release。**从 v0.9.0 起已发布 Release**：客户端从 `https://github.com/xie2582029488/GTA6ModManager/releases/latest/download/latest.json` 检查更新，安装包与签名文件在 [Releases](https://github.com/xie2582029488/GTA6ModManager/releases) 页面。
 
-首次配置（只做一次）：
+以后发版步骤（首次配置已完成：签名密钥在 GitHub Actions Secrets，公钥在 `tauri.conf.json`）：
 
-1. 生成一对更新签名密钥：`npx tauri signer generate -w %USERPROFILE%\.tauri\gta6modmanager.key`（会提示设置私钥密码）。
-2. 把输出的**公钥**填进 `src-tauri/tauri.conf.json` → `plugins.updater.pubkey`。
-3. 在 GitHub 仓库 Settings → Secrets and variables → Actions 新建两个 Secret：`TAURI_SIGNING_PRIVATE_KEY`（私钥文件全文）与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（第 1 步设的密码）。
-4. 发版：`git tag v0.6.4 && git push origin v0.6.4`，等 Actions 跑完自动发布 Release。
+1. 同步更新 `src-tauri/Cargo.toml`、`package.json`、`package-lock.json`、`src/changelog.ts` 的版本号与更新日志。
+2. `git tag v0.9.1 && git push origin v0.9.1`，等 Actions 跑完自动发布 Release（含安装包、签名与 `latest.json`）。
 
 版本号按内容累计：从 `0.1.0` 起步，每新增 1 个功能或修复 1 个问题记 `0.0.1`，满 5 项进 `0.1.0`。版本号在 `src-tauri/Cargo.toml`、`package.json` 与 `src/changelog.ts` 三处同步维护。
 
@@ -145,6 +175,7 @@ src-tauri/
 
 | 版本 | 内容 |
 |---|---|
+| [0.9.0](CHANGELOG.md#090---2027-01-02) | 内置 AI 助手（工具调用）、下载与网络设置（镜像管理 / 测速 / 代理）、翻译中心、个人资料包与存储面板、社区健康度、关注更新与系统通知、托盘增强、性能优化；提供安装包与自动更新 |
 | [0.6.4](CHANGELOG.md#064---2027-01-02) | 新标志「一气 G6」上线：方案 A 单线连笔徽标替换全软件 Logo 与全套应用图标；更新仓库介绍与独立更新日志 |
 | [0.6.3](CHANGELOG.md#063---2027-01-02) | 修复 GitHub 下载超时（10 个镜像并行探测择优）；主页旧日落棕榈插画换成自有 Logo；版本号按内容重算 |
 | [0.6.1](CHANGELOG.md#061---2027-01-02) | 更新回滚、启动前体检 + 一键修复、加载顺序与依赖图、配置档与分享码、慢源自动择优、全局热键、健康度标签 |

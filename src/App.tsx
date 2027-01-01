@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Boxes, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, Lightbulb, ScrollText, Layers, Minus, Package as PackageIcon, Play, Search, Settings as Gear, Square, TriangleAlert, X } from "lucide-react";
+import { Bot, Boxes, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, Lightbulb, ScrollText, Layers, Minus, Package as PackageIcon, Play, Search, Settings as Gear, Square, TriangleAlert, X } from "lucide-react";
 import { api, MOD_FILES, pickLauncher, unread, versionText, type Boot, type Catalogue, type Chat, type Draft, type Installed, type Item, type Mail, type Stars, type Updates, type Word, VICEHOOK, VISE } from "./api";
 import { again, useInstaller, type Failed } from "./install";
 import { usePacks } from "./packs";
@@ -38,6 +38,7 @@ import { crashDraft, Report } from "./pages/Report";
 import { Suggest } from "./pages/Suggest";
 import { Inbox, InboxGuide } from "./pages/Inbox";
 import { Preflight } from "./Preflight";
+import { AiChat } from "./pages/AiChat";
 import { note, reported, setReported } from "./problems";
 
 // The look chosen last time, so the start screen has it before the settings are read.
@@ -61,6 +62,7 @@ const NAV: [Page, string, typeof House][] = [
   ["packages", en("Packages"), PackageIcon],
   ["downloads", en("Downloads"), Download],
   ["runners", en("Runners"), Cpu],
+  ["ai", "AI 助手", Bot],
   ["settings", en("Settings"), Gear],
 ];
 /** What Ctrl and a number open. Modpacks came later and took no number, so the others keep theirs. */
@@ -74,6 +76,7 @@ const RAIL: [Page, string, typeof House][] = [
   ["packages", en("Packages"), PackageIcon],
   ["downloads", en("Downloads"), Download],
   ["runners", en("Runners"), Cpu],
+  ["ai", "AI 助手", Bot],
 ];
 
 function Titlebar({ active }: { active: number }) {
@@ -382,12 +385,17 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    // Load the installed mods at the same time as boot, so the first screen waits for the slower one only once.
+    const modsLoaded = api.installed().then(
+      (list) => setInstalled(list),
+      (e) => toast(t("Your mods could not be loaded: {why}", { why: tr(String(e)) }), true),
+    );
     api
       .boot()
       .then(async (b) => {
         // Before the first screen, so it never claims that nothing is installed.
         setStage("mods");
-        await api.installed().then(setInstalled, (e) => toast(t("Your mods could not be loaded: {why}", { why: tr(String(e)) }), true));
+        await modsLoaded;
         setBoot(b);
         setStage("ready");
         void api.reportState().then(({ crash }) => {
@@ -542,6 +550,60 @@ export function App() {
   }, [runnerDir]);
 
   // An update found earlier no longer counts once the mod is at that version, however it got there.
+  // ---- Watched mods (favourites and user lists): version changes since last seen ----------------
+  const watchedUids = useMemo(() => {
+    const set = boot?.settings;
+    return [...new Set([...(set?.favourites ?? []), ...Object.values(set?.lists ?? {}).flat()])];
+  }, [boot?.settings]);
+  // First time a mod becomes watched, remember the version it had, so only later changes count.
+  useEffect(() => {
+    if (!boot || !catalogue) return;
+    const seen = boot.settings.watchSeen ?? {};
+    const next = { ...seen };
+    let changed = false;
+    for (const uid of watchedUids) {
+      const m = catalogue.mods.find((x) => x.uid === uid);
+      if (m?.version && next[uid] === undefined) {
+        next[uid] = m.version;
+        changed = true;
+      }
+    }
+    if (changed) void api.saveSettings({ ...boot.settings, watchSeen: next }).then(setBoot, () => {});
+  }, [boot, catalogue, watchedUids]);
+  const watchUpdates = useMemo(() => {
+    const seen = boot?.settings.watchSeen ?? {};
+    const out: { uid: string; name: string; was: string; now: string }[] = [];
+    for (const uid of watchedUids) {
+      const m = catalogue?.mods.find((x) => x.uid === uid);
+      const now = m?.version ?? "";
+      const was = seen[uid];
+      if (m && now && was !== undefined && was !== now) out.push({ uid, name: m.name, was, now });
+    }
+    return out;
+  }, [boot?.settings.watchSeen, catalogue, watchedUids]);
+  const markWatchSeen = useCallback(
+    async (uids?: string[]) => {
+      if (!boot || !catalogue) return;
+      const seen = { ...(boot.settings.watchSeen ?? {}) };
+      let changed = false;
+      for (const uid of uids ?? watchedUids) {
+        const m = catalogue.mods.find((x) => x.uid === uid);
+        if (m?.version && seen[uid] !== m.version) {
+          seen[uid] = m.version;
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      await attempt(async () => setBoot(await api.saveSettings({ ...boot.settings, watchSeen: seen })));
+    },
+    [boot, catalogue, watchedUids, attempt],
+  );
+  // Opening a watched mod counts as having seen its latest version.
+  useEffect(() => {
+    const uid = trail.at(-1);
+    if (uid && watchUpdates.some((w) => w.uid === uid)) void markWatchSeen([uid]);
+  }, [trail, watchUpdates, markWatchSeen]);
+
   const live = useMemo(() => {
     if (!updates) return null;
     const bare = (v: string | null) => (v ?? "").replace(/^v/i, "");
@@ -563,6 +625,9 @@ export function App() {
         report: (start) => setReporting(start ?? {}),
         suggest: () => setSuggesting(true),
         install: (t) => void install(t),
+        installWait: install,
+        watchUpdates,
+        markWatchSeen,
         packs,
         putBack: (list) =>
           void (async () => {
@@ -623,9 +688,69 @@ export function App() {
         stars,
         star,
       },
-    [stars, star, views, playGame, starting, boot, catalogue, loading, refreshCatalogue, installed, live, reload, tick, items, page, mod, trail, jobs, install, packs.run, packs.start, toast, attempt],
+    [stars, star, views, playGame, starting, boot, catalogue, loading, refreshCatalogue, installed, live, reload, tick, items, page, mod, trail, jobs, install, packs.run, packs.start, toast, attempt, watchUpdates, markWatchSeen],
   );
   if (store) goTo.current = store.go;
+
+  // ---- Tray status and desktop notifications -------------------------------------------------------
+  const dlCount = items.filter((i) => i.state === "active" || i.state === "queued" || i.state === "paused").length;
+  const dlPaused = items.some((i) => i.state === "paused") && !items.some((i) => i.state === "active" || i.state === "queued");
+  const watchCount = watchUpdates.length;
+  const instUpdates = live ? Object.keys(live.updates).length : 0;
+  useEffect(() => {
+    if (!boot?.settings.onboarded) return;
+    void api.trayUpdate(instUpdates + watchCount, dlCount, dlPaused).catch(() => {});
+  }, [boot?.settings.onboarded, tick, instUpdates, watchCount, dlCount, dlPaused]);
+
+  const prevItems = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    if (!boot?.settings.onboarded) return;
+    const now = new Map(items.map((i) => [i.id, i.state]));
+    if (prevItems.current) {
+      for (const i of items) {
+        const before = prevItems.current.get(i.id);
+        if (i.state === "done" && before && before !== "done") {
+          void api.notify("下载完成", `${i.info.name} 已下载完成`).catch(() => {});
+        }
+      }
+    }
+    prevItems.current = now;
+  }, [items, boot?.settings.onboarded]);
+
+  const prevUpdateCount = useRef<number | null>(null);
+  useEffect(() => {
+    if (!boot?.settings.onboarded || !live) return;
+    const n = Object.keys(live.updates).length;
+    const before = prevUpdateCount.current;
+    prevUpdateCount.current = n;
+    if (before !== null && n > before) void api.notify("发现模组更新", `${n} 个已装模组有新版本，打开主页查看`).catch(() => {});
+  }, [live, boot?.settings.onboarded]);
+
+  const notifiedWatch = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!boot?.settings.onboarded) return;
+    const fresh = watchUpdates.filter((w) => !notifiedWatch.current.has(`${w.uid}@${w.now}`));
+    if (!fresh.length) return;
+    fresh.forEach((w) => notifiedWatch.current.add(`${w.uid}@${w.now}`));
+    void api.notify("关注的模组有新版本", fresh.map((w) => `${w.name} ${w.now}`).join("、")).catch(() => {});
+  }, [watchUpdates, boot?.settings.onboarded]);
+
+  // Tray menu actions arrive as events: open the startup check, or apply a preset by name.
+  useEffect(() => {
+    const offPre = listen("open-preflight", () => setCheckup({ autoStart: false }));
+    const offPreset = listen<string>("tray-preset", (e) => {
+      const name = e.payload;
+      void attempt(async () => {
+        await api.presetApply(name);
+        toast(`已切换配置档「${name}」`);
+        await reload();
+      });
+    });
+    return () => {
+      void offPre.then((f) => f());
+      void offPreset.then((f) => f());
+    };
+  }, [attempt, toast, reload]);
 
   /** One step back: out of a dialog, out of a mod, or to the page before. */
   const back = useRef(() => {});
@@ -892,6 +1017,8 @@ export function App() {
               <Downloads />
             ) : page === "runners" ? (
               <Runners />
+            ) : page === "ai" ? (
+              <AiChat />
             ) : page === "keys" ? (
               <KeysPage />
             ) : page === "help" ? (

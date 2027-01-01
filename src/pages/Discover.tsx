@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Grid2x2, LayoutGrid, Link2, List, type LucideIcon, RefreshCw, Rows3, Search, Shapes, Trophy, X } from "lucide-react";
 import { ago, api, CATEGORIES, SOURCES, type Listed } from "../api";
 import { Art, Button, Category, Empty, Fav, Get, Ghosts, ICONS, isNew, isToday, markSeen, Modal, ModCard, ModRow, ModWide, RunnerPick, shownList, SourceTag, StarIt, useStore, wordNow } from "../ui";
@@ -164,6 +164,8 @@ function MoreSites({ names }: { names: string[] }) {
 export function Discover() {
   const s = useStore();
   const [q, setQ] = useState(kept.q);
+  // Filtering a thousand mods on every keystroke can wait a frame; typing stays instant.
+  const query = useDeferredValue(q);
   const [cat, setCat] = useState(kept.cat);
   const [sort, setSort] = useState(kept.sort);
   const [works, setWorks] = useState(kept.works);
@@ -194,7 +196,7 @@ export function Discover() {
   const all = useMemo(() => s.catalogue?.mods ?? [], [s.catalogue]);
   // Every filter except the type, so each type's count says what choosing it would show.
   const matching = useMemo(() => {
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const here = new Set(s.installed.map((i) => i.record.info.uid));
     return all
       .filter((m) => !works || wordNow(m).status === "yes")
@@ -210,7 +212,7 @@ export function Discover() {
       .filter((m) => !source || m.source === source)
       .filter((m) => words.every((w) => `${m.name} ${m.summary} ${m.author} ${said(m).name} ${said(m).summary}`.toLowerCase().includes(w)))
       .sort((a, b) => SORTS[sort][1](a, b, s.stars.stars));
-  }, [all, q, sort, works, saved, fresh, today, hide, starred, easy, clean, within, list, lists, source, favs, s.stars, s.installed, s.boot.runner?.name]);
+  }, [all, query, sort, works, saved, fresh, today, hide, starred, easy, clean, within, list, lists, source, favs, s.stars, s.installed, s.boot.runner?.name]);
   const shown = matching.filter((m) => !cat || group(m.category) === cat);
   shownList.uids = shown.map((m) => m.uid);
   useEffect(() => () => void (shownList.uids = []), []);

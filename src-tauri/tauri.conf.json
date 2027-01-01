@@ -48,7 +48,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFBQTNGNEM1Q0JGNzAzNjcKUldSbkEvZkx4ZlNqcXIwQWtDUzYya2JEbFplTU5TS290WWtNT1huNXlJUGJmMGxRS0w5c2RMNDQK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRDMThEMjEyRkJFMkI5NTgKUldSWXVlTDdFdElZVEVNVm50VHhkQzBBMzYzRTBReU5vbmd6cEhyQVUrcy9zTm00cFRLdk90VE4K",
       "endpoints": [
         "https://github.com/xie2582029488/GTA6ModManager/releases/latest/download/latest.json"
       ],

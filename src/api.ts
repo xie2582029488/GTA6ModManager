@@ -145,6 +145,20 @@ export type Settings = {
   keysInGameKey: number;
   /** Sources the user added by address: JSON lists shaped like Vre+'s. `id` is filled in by the app. */
   customSources: { id: string; name: string; url: string }[];
+  /** Application-wide proxy (http://, https://, socks5://). Empty: direct. */
+  proxyUrl?: string;
+  /** "auto" (probe direct + mirrors), "direct" (direct only) or "mirror" (mirrors only). */
+  networkMode?: string;
+  /** Ordered GitHub mirror bases. */
+  ghMirrors?: string[];
+  /** Version of a watched mod the user has already seen, by uid. */
+  watchSeen?: Record<string, string>;
+  /** Built-in AI assistant settings. */
+  aiBaseUrl?: string;
+  aiApiKey?: string;
+  aiModel?: string;
+  /** Community health summary JSON address. */
+  communityHealthUrl?: string;
 };
 /** A runner set up in Palm. The current one comes first. */
 export type RunnerTarget = {
@@ -251,6 +265,8 @@ export type Boot = {
   userName: string | null;
   /** This palm.exe, for connecting an AI agent. */
   exe: string;
+  /** The built-in GitHub mirrors (for "restore defaults"). */
+  defaultMirrors?: string[];
 };
 export type Candidate = { path: string; foundBy: string; version: string | null; test: boolean };
 export type SourceState = { id: string; count: number; fetchedAt: number | null; tookMs?: number | null; stale: string | null; error: string | null; /** Last real read took 8 s or more. */ slow?: boolean; /** Answered from its cache this round because it is slow. */ skipped?: boolean };
@@ -666,6 +682,31 @@ export const api = {
   githubDeviceStart: () => invoke<{ userCode: string; uri: string }>("github_device_start"),
   githubDeviceWait: () => invoke<GitHub>("github_device_wait"),
   githubDeviceCancel: () => invoke<void>("github_device_cancel"),
+  // ---- v0.7 additions (D13)
+  testDownloadSources: (mirrors: string[], sample?: string) => invoke<MirrorTest[]>("test_download_sources", { mirrors, sample: sample ?? null }),
+  downloadsPauseAll: () => invoke<void>("downloads_pause_all"),
+  downloadsResumeAll: () => invoke<void>("downloads_resume_all"),
+  translationCenter: () => invoke<TranslationEntry[]>("translation_center"),
+  translationOverride: (from: string, to: string, text: string) => invoke<void>("translation_override", { from, to, text }),
+  translationOverrideRemove: (from: string, to: string) => invoke<void>("translation_override_remove", { from, to }),
+  translationClear: () => invoke<void>("translation_clear"),
+  glossaryGet: () => invoke<GlossaryItem[]>("glossary_get"),
+  glossarySave: (entries: GlossaryItem[]) => invoke<GlossaryItem[]>("glossary_save", { entries }),
+  glossaryExport: (path: string) => invoke<void>("glossary_export", { path }),
+  glossaryImport: (path: string) => invoke<GlossaryItem[]>("glossary_import", { path }),
+  profileExport: (path: string) => invoke<string>("profile_export", { path }),
+  profileImport: (path: string) => invoke<AppliedProfile>("profile_import", { path }),
+  storageUsage: () => invoke<StorageUse[]>("storage_usage"),
+  storageClear: (id: string) => invoke<number>("storage_clear", { id }),
+  communityHealthGet: () => invoke<CommunityHealth>("community_health_get"),
+  communityHealthSync: (url?: string) => invoke<CommunityHealth>("community_health_sync", { url: url ?? null }),
+  communityHealthImport: (path: string) => invoke<CommunityHealth>("community_health_import", { path }),
+  communityContribution: () => invoke<string>("community_contribution"),
+  communityContributionSave: (path: string) => invoke<string>("community_contribution_save", { path }),
+  aiChat: (messages: AiMessage[], tools?: unknown[]) => invoke<any>("ai_chat", { messages, tools: tools ?? null }),
+  aiTest: () => invoke<string>("ai_test"),
+  notify: (title: string, body: string) => invoke<void>("notify", { title, body }),
+  trayUpdate: (updates: number, active: number, paused: boolean) => invoke<void>("tray_update", { updates, active, paused }),
 };
 
 export const pickFolder = (title: string) => open({ directory: true, title }) as Promise<string | null>;
@@ -749,3 +790,20 @@ export type Chat = { key: string; id: string; status: string; fixedIn: string; /
 export type Mail = { sent: Sent[]; chats: Chat[]; error: string | null };
 export const unread = (c: Chat) => c.messages.filter((m) => m.dev && !m.seen).length;
 export type Reports = { /** An inbox is set up for this Palm. */ ready: boolean; sent: Sent[]; waiting: Sent[]; /** The error Palm itself stopped at last time. */ crash: string | null };
+
+// ---- v0.7 additions (D13) -------------------------------------------------------------------------
+export type MirrorTest = { label: string; mirror: boolean; url: string; ok: boolean; ms: number; kbps: number };
+export type TranslationEntry = { key: string; from: string; to: string; text: string; engine: string };
+export type GlossaryItem = { from: string; to: string };
+export type StorageUse = { id: string; label: string; bytes: number; files: number; clearable: boolean; path: string };
+export type AppliedProfile = { presets: number; glossary: number; overrides: number; settings: number };
+export type CommunityStat = { stable: number; slow: number; crash: number };
+export type CommunityHealth = { updated: string; mods: Record<string, CommunityStat> };
+export type AiToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
+export type AiMessage = {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | null;
+  tool_calls?: AiToolCall[];
+  tool_call_id?: string;
+  name?: string;
+};

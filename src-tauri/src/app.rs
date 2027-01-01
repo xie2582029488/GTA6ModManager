@@ -23,6 +23,7 @@ use crate::{
     compat::{self, Env, Integrity, Level, Report, Word},
     defender,
     detect, downloads::{self, Downloads, Item},
+    extras,
     gamemods, good,
     fsx,
     handoff,
@@ -156,6 +157,20 @@ pub struct Settings {
     pub load_order: Vec<String>,
     /// The user's own word on how a mod runs here, by uid: "stable", "crash" or "slow".
     pub health_votes: BTreeMap<String, String>,
+    /// Application-wide proxy for every request (http://, https://, socks5://). Empty: direct.
+    pub proxy_url: String,
+    /// How GitHub release files pick a route: "auto" (probe direct and mirrors), "direct" or "mirror".
+    pub network_mode: String,
+    /// Ordered GitHub mirror bases (each ends with `/`). Empty in old files: the built-in defaults are used.
+    pub gh_mirrors: Vec<String>,
+    /// The version of a watched (favourite or listed) mod the user has already seen, by uid.
+    pub watch_seen: BTreeMap<String, String>,
+    /// Built-in AI assistant: OpenAI-compatible base URL, model and API key (stored only on this PC).
+    pub ai_base_url: String,
+    pub ai_api_key: String,
+    pub ai_model: String,
+    /// Optional URL of a community health summary JSON (`{ "mods": { uid: { stable, slow, crash } } }`).
+    pub community_health_url: String,
 }
 
 /// A source the user added in the settings: a name and the address of a JSON mod list.
@@ -275,6 +290,14 @@ impl Default for Settings {
             auto_fast_sources: true,
             load_order: vec![],
             health_votes: BTreeMap::new(),
+            proxy_url: String::new(),
+            network_mode: "auto".into(),
+            gh_mirrors: downloads::default_mirrors(),
+            watch_seen: BTreeMap::new(),
+            ai_base_url: "https://api.deepseek.com/v1".into(),
+            ai_api_key: String::new(),
+            ai_model: "deepseek-chat".into(),
+            community_health_url: "https://raw.githubusercontent.com/xie2582029488/GTA6ModManager/main/community-health.json".into(),
         }
     }
 }
@@ -494,6 +517,12 @@ impl App {
         // Read at each source request, so the new interval works without a restart.
         sources::set_read_every(u64::from(s.source_refresh_mins.max(1)) * 60);
         downloads::set_limit(u64::from(s.download_limit_kbps));
+        if old.proxy_url.trim() != s.proxy_url.trim() {
+            crate::net::set_proxy(&s.proxy_url);
+            *lock(&self.notice) = Some("代理设置已保存，重启 GTA6 模组管理器后对所有请求生效。".into());
+            say(&self.data, &format!("Proxy changed to {}", if s.proxy_url.trim().is_empty() { "direct" } else { "custom" }));
+        }
+        downloads::configure(&s.gh_mirrors, &s.network_mode);
         *lock(&self.settings) = s;
         Ok(())
     }
@@ -896,6 +925,8 @@ pub struct Boot {
     move_done: Option<MoveDone>,
     /// The Americas Launcher still looks for the runner's saves in a folder that is gone.
     shared: Option<relocate::Shared>,
+    /// The built-in GitHub mirrors, for the "restore defaults" button in Settings.
+    default_mirrors: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -1008,6 +1039,7 @@ fn boot_now(s: &App) -> Boot {
         moved: move_offer(s),
         move_done: move_done(s),
         exe: std::env::current_exe().unwrap_or_default(),
+        default_mirrors: downloads::default_mirrors(),
         settings,
     }
 }
@@ -4630,6 +4662,9 @@ impl App {
         // How long a source's list is kept before the site is asked again: one hour unless the user chose.
         sources::set_read_every(u64::from(settings.source_refresh_mins.max(1)) * 60);
         downloads::set_limit(u64::from(settings.download_limit_kbps));
+        // Network settings must be in place before the HTTP client is built.
+        crate::net::set_proxy(&settings.proxy_url);
+        downloads::configure(&settings.gh_mirrors, &settings.network_mode);
         // A new install has nothing to catch up on; release notes show after updates only.
         if !agent && !settings.onboarded && settings.seen_notes.is_empty() {
             settings.seen_notes = env!("CARGO_PKG_VERSION").into();
@@ -4773,15 +4808,61 @@ fn apply_hotkey(spec: &str) -> Result<String> {
     })
 }
 
+#[derive(Default, Clone, Copy)]
+struct TrayStatus {
+    updates: usize,
+    active: usize,
+    paused: bool,
+}
+
+static TRAY_STATUS: Mutex<TrayStatus> = Mutex::new(TrayStatus { updates: 0, active: 0, paused: false });
+
+fn tray_menu(app: &AppHandle) -> Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+    let st = *lock(&TRAY_STATUS);
+    let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
+    let checkup = MenuItem::with_id(app, "preflight", "启动前体检", true, None::<&str>)?;
+    let dir = data_dir(|| Ok(app.path().app_data_dir()?)).unwrap_or_default();
+    let names: Vec<String> = fsx::read_json::<presets::Presets>(&dir.join("presets.json")).unwrap_or_default().presets.keys().cloned().collect();
+    let presets = if names.is_empty() {
+        Submenu::with_items(app, "切换配置档", false, &[&MenuItem::with_id(app, "preset-none", "还没有保存配置档", false, None::<&str>)?])?
+    } else {
+        let items: Vec<MenuItem<tauri::Wry>> = names.iter().filter_map(|n| MenuItem::with_id(app, format!("preset:{n}"), n, true, None::<&str>).ok()).collect();
+        let refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = items.iter().map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>).collect();
+        Submenu::with_items(app, "切换配置档", true, &refs)?
+    };
+    let upd_label = if st.updates > 0 { format!("可更新模组：{} 个", st.updates) } else { "可更新模组：无".to_string() };
+    let updates = MenuItem::with_id(app, "status-updates", upd_label, false, None::<&str>)?;
+    let dl_label = if st.active > 0 {
+        if st.paused { format!("下载：{} 个已暂停", st.active) } else { format!("下载：{} 个进行中", st.active) }
+    } else {
+        "下载：空闲".to_string()
+    };
+    let downloads = MenuItem::with_id(app, "status-downloads", dl_label, false, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause-all", "暂停全部下载", st.active > 0 && !st.paused, None::<&str>)?;
+    let resume = MenuItem::with_id(app, "resume-all", "继续全部下载", st.paused, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", "退出 GTA6 模组管理器", true, None::<&str>)?;
+    Ok(Menu::with_items(app, &[&show, &checkup, &presets, &sep1, &updates, &downloads, &pause, &resume, &sep2, &quit])?)
+}
+
+/// Update the tray's status lines and rebuild its menu (updates, downloads, presets).
+pub(crate) fn refresh_tray(app: &AppHandle, updates: usize, active: usize, paused: bool) {
+    *lock(&TRAY_STATUS) = TrayStatus { updates, active, paused };
+    if let Some(tray) = app.tray_by_id("gta6modmanager-tray") {
+        if let Ok(menu) = tray_menu(app) {
+            let _ = tray.set_menu(Some(menu));
+        }
+        let tip = if active > 0 { format!("GTA6 模组管理器 · 下载中 {active}") } else if updates > 0 { format!("GTA6 模组管理器 · {updates} 个可更新") } else { "GTA6 模组管理器".to_string() };
+        let _ = tray.set_tooltip(Some(tip));
+    }
+}
+
 /// Keeps GTA6 Mod Manager in the tray and hides the window on close, unless the user turned the tray off.
 fn setup_tray(app: &AppHandle) {
-    use tauri::menu::{Menu, MenuItem};
-    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-    let menu = (|| -> Result<Menu<_>> {
-        let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-        let quit = MenuItem::with_id(app, "quit", "退出 GTA6 模组管理器", true, None::<&str>)?;
-        Ok(Menu::with_items(app, &[&show, &quit])?)
-    })();
+    use tauri::tray::TrayIconBuilder;
+    let menu = tray_menu(app);
     match menu {
         Ok(menu) => {
             let mut tray = TrayIconBuilder::with_id("gta6modmanager-tray").menu(&menu).tooltip("GTA6 模组管理器");
@@ -4789,16 +4870,42 @@ fn setup_tray(app: &AppHandle) {
                 tray = tray.icon(icon.clone());
             }
             if let Err(e) = tray
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => show_main(app),
-                    "quit" => {
-                        QUIT.store(true, Ordering::SeqCst);
-                        app.exit(0);
+                .on_menu_event(|app, event| {
+                    let id = event.id().as_ref();
+                    match id {
+                        "show" => show_main(app),
+                        "preflight" => {
+                            show_main(app);
+                            let _ = app.emit("open-preflight", ());
+                        }
+                        "pause-all" => {
+                            if let Some(st) = app.try_state::<App>() {
+                                st.downloads.pause_all();
+                                let cur = *lock(&TRAY_STATUS);
+                                refresh_tray(app, cur.updates, cur.active, true);
+                            }
+                        }
+                        "resume-all" => {
+                            if let Some(st) = app.try_state::<App>() {
+                                st.downloads.resume_all();
+                                let cur = *lock(&TRAY_STATUS);
+                                refresh_tray(app, cur.updates, cur.active, false);
+                            }
+                        }
+                        "quit" => {
+                            QUIT.store(true, Ordering::SeqCst);
+                            app.exit(0);
+                        }
+                        other if other.starts_with("preset:") => {
+                            let name = other["preset:".len()..].to_string();
+                            show_main(app);
+                            let _ = app.emit("tray-preset", name);
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                    if let TrayEventKind::LeftUp = TrayEventKind::from(&event) {
                         show_main(tray.app_handle());
                     }
                 })
@@ -4823,6 +4930,20 @@ fn setup_tray(app: &AppHandle) {
                 }
             }
         });
+    }
+}
+
+/// Small helper so the tray click test reads clearly.
+enum TrayEventKind {
+    LeftUp,
+    Other,
+}
+impl TrayEventKind {
+    fn from(event: &tauri::tray::TrayIconEvent) -> Self {
+        match event {
+            tauri::tray::TrayIconEvent::Click { button: tauri::tray::MouseButton::Left, button_state: tauri::tray::MouseButtonState::Up, .. } => Self::LeftUp,
+            _ => Self::Other,
+        }
     }
 }
 
@@ -5364,7 +5485,7 @@ pub fn run() {
             }
         }));
     }
-    let mut app = app.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_updater::Builder::new().build());
+    let mut app = app.plugin(tauri_plugin_notification::init()).plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_updater::Builder::new().build());
     // Four names lead to the same picture handler. The window fetches at most six pictures from one host
     // at a time, so a page of tiles and large tiles would otherwise wait in line; the front end spreads
     // them over these names (see `thumb` in api.ts).
@@ -5406,7 +5527,13 @@ pub fn run() {
             modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget, modpacks::stars, modpacks::stars_mine, modpacks::star,
             pkg_list, pkg_add_root, pkg_remove_root, pkg_run, crash_isolate,
             load_order, load_order_set, load_order_auto, load_order_fix, update_rollbacks,
-            presets_list, preset_save, preset_apply, preset_delete, preset_share, preset_import, preflight
+            presets_list, preset_save, preset_apply, preset_delete, preset_share, preset_import, preflight,
+            extras::test_download_sources, extras::downloads_pause_all, extras::downloads_resume_all,
+            extras::translation_center, extras::translation_override, extras::translation_override_remove, extras::translation_clear,
+            extras::glossary_get, extras::glossary_save, extras::glossary_export, extras::glossary_import,
+            extras::profile_export, extras::profile_import, extras::storage_usage, extras::storage_clear,
+            extras::community_health_get, extras::community_health_sync, extras::community_health_import, extras::community_contribution, extras::community_contribution_save,
+            extras::ai_chat, extras::ai_test, extras::notify, extras::tray_update
         ])
         .run(context)
         .expect("Palm could not start");

@@ -10,6 +10,7 @@ import { said } from "../modtext";
 import { t, tr } from "../i18n";
 import { EngineMenu } from "../EngineMenu";
 import { healthName, healthOf } from "../health";
+import { rates, useCommunityHealth } from "./CommunityHealth";
 import { Art, Button, Category, Empty, Fav, StarIt, Findings, Get, Link, Lists, ModCard, Modal, Tabs, useStore, verdictLook, verdictText, RunList } from "../ui";
 
 const RAW: Record<string, (r: string) => string> = {
@@ -56,7 +57,11 @@ export function Text({ body, mod }: { body: string; mod: ModInfo }) {
 function LiveText({ body, mod }: { body: string; mod: ModInfo }) {
   const live = useLiveText(body);
   const [orig, setOrig] = useState(false);
-  useEffect(() => setOrig(false), [body]);
+  const [compare, setCompare] = useState(false);
+  useEffect(() => {
+    setOrig(false);
+    setCompare(false);
+  }, [body]);
   const on = live.state === "busy" || live.state === "done" || live.state === "failed";
   return (
     <>
@@ -66,15 +71,31 @@ function LiveText({ body, mod }: { body: string; mod: ModInfo }) {
           {live.state === "done" && (
             <>
               <small className="soft">{t("Translated live by {engine}", { engine: live.engine || "—" })}</small>
-              <Button kind="quiet" icon={<Languages size={15} />} onClick={() => setOrig(!orig)}>
+              <Button kind="quiet" icon={<Languages size={15} />} onClick={() => { setOrig(!orig); setCompare(false); }}>
                 {orig ? t("Show translation") : t("Show original")}
+              </Button>
+              <Button kind="quiet" icon={<Languages size={15} />} aria-pressed={compare} onClick={() => { setCompare(!compare); setOrig(false); }}>
+                {compare ? "关闭原文对照" : "原文对照"}
               </Button>
             </>
           )}
           {live.state === "failed" && <small className="soft">{t("Live translation is not available right now. Showing the original.")}</small>}
         </div>
       )}
-      <Text body={live.state === "done" && !orig ? live.shown : body} mod={mod} />
+      {live.state === "done" && compare ? (
+        <div className="live-compare">
+          <div>
+            <small>原文</small>
+            <Text body={body} mod={mod} />
+          </div>
+          <div>
+            <small>译文（{live.engine || "自动"}；可在 设置 → 翻译中心 里手工纠正）</small>
+            <Text body={live.shown} mod={mod} />
+          </div>
+        </div>
+      ) : (
+        <Text body={live.state === "done" && !orig ? live.shown : body} mod={mod} />
+      )}
     </>
   );
 }
@@ -156,11 +177,13 @@ function Viewer({ shots, at, go, label }: { shots: string[]; at: number; go: (i:
 export function Details({ uid, near, onBack }: { uid: string; near: string[] | null; onBack: () => void }) {
   const s = useStore();
   const set = s.boot.settings;
+  const community = useCommunityHealth();
   const here = s.installed.find((i) => i.record.info.uid === uid);
   const listed = s.catalogue?.mods.find((m) => m.uid === uid);
   const mod = listed ?? here?.record.info;
   const vote = set.healthVotes?.[uid];
-  const health = mod ? healthOf(mod, here, set.healthVotes) : null;
+  const cstat = community?.mods?.[uid];
+  const health = mod ? healthOf(mod, here, set.healthVotes, cstat) : null;
   const voteHealth = (v: string) =>
     void s.attempt(async () => {
       const votes = { ...(set.healthVotes ?? {}) };
@@ -262,6 +285,14 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
               <span className={`hbadge ${health.label}`}>{healthName(health)}</span> <small>{health.why}</small>
             </p>
           )}
+          {cstat && cstat.stable + cstat.slow + cstat.crash > 0 && (() => {
+            const r = rates(cstat);
+            return (
+              <p className="community-line">
+                社区健康度（{r.n} 人自愿反馈）：稳定 {r.stable}% · 帧率下降 {r.slow}% · <span className={r.crash >= 15 ? "bad-text" : ""}>崩溃 {r.crash}%</span>
+              </p>
+            );
+          })()}
           {said(mod).name !== mod.name && <p className="soft">{t("Original name: {name}. Translated by Palm.", { name: mod.name })}</p>}
           <p className="soft">{t("by {author}", { author: mod.author || t("unknown") })}</p>
           <p>{said(mod).summary || (told && !repo ? "" : t("The author has not written a summary."))}</p>

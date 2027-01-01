@@ -94,15 +94,55 @@ pub struct Translation {
 struct Saved {
     engine: String,
     text: String,
+    /// The source text and target language, added so the translation centre can show and edit them.
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    to: String,
+}
+
+/// One row of the translation centre.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslationEntry {
+    pub key: String,
+    pub from: String,
+    pub to: String,
+    pub text: String,
+    pub engine: String,
+}
+
+/// A term the user wants translated one fixed way everywhere.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Glossary {
+    pub from: String,
+    pub to: String,
 }
 
 /// Translations already made, by `sha256(to, text)`. `None` until the first use.
 static CACHE: LazyLock<Mutex<Option<HashMap<String, Saved>>>> = LazyLock::new(|| Mutex::new(None));
 static LOADED: AtomicBool = AtomicBool::new(false);
+/// Hand-corrected translations, by the same key. These win over machine answers.
+static OVERRIDES: LazyLock<Mutex<Option<HashMap<String, Saved>>>> = LazyLock::new(|| Mutex::new(None));
+static OVERRIDES_LOADED: AtomicBool = AtomicBool::new(false);
+/// Fixed terms (人名、车型、枪名、启动器名…).
+static GLOSSARY: LazyLock<Mutex<Option<Vec<Glossary>>>> = LazyLock::new(|| Mutex::new(None));
+static GLOSSARY_LOADED: AtomicBool = AtomicBool::new(false);
 
 fn load(net: &Net, slot: &mut Option<HashMap<String, Saved>>) {
     if slot.is_none() && !LOADED.swap(true, Ordering::SeqCst) {
         let saved: HashMap<String, Saved> = net.recall(STORE);
+        *slot = Some(saved);
+    }
+    if slot.is_none() {
+        *slot = Some(HashMap::new());
+    }
+}
+
+fn load_overrides(net: &Net, slot: &mut Option<HashMap<String, Saved>>) {
+    if slot.is_none() && !OVERRIDES_LOADED.swap(true, Ordering::SeqCst) {
+        let saved: HashMap<String, Saved> = net.recall("translation_overrides");
         *slot = Some(saved);
     }
     if slot.is_none() {
@@ -115,50 +155,212 @@ fn key(to: &str, text: &str) -> String {
 }
 
 fn hit(net: &Net, k: &str) -> Option<Translation> {
+    {
+        let mut over = OVERRIDES.lock().unwrap();
+        load_overrides(net, &mut over);
+        if let Some(s) = over.as_ref().and_then(|m| m.get(k)) {
+            return Some(Translation { text: s.text.clone(), engine: "manual".into() });
+        }
+    }
     let mut guard = CACHE.lock().unwrap();
     load(net, &mut guard);
     guard.as_ref().and_then(|m| m.get(k)).map(|s| Translation { text: s.text.clone(), engine: s.engine.clone() })
 }
 
-fn remember(net: &Net, k: &str, t: &Translation) {
+fn remember(net: &Net, k: &str, from: &str, to: &str, t: &Translation) {
     let mut guard = CACHE.lock().unwrap();
     load(net, &mut guard);
     let Some(map) = guard.as_mut() else { return };
-    map.insert(k.to_string(), Saved { engine: t.engine.clone(), text: t.text.clone() });
+    map.insert(k.to_string(), Saved { engine: t.engine.clone(), text: t.text.clone(), from: from.to_string(), to: to.to_string() });
     let _ = net.keep(STORE, &*map);
 }
 
-/// Translate `text` into Chinese, from the cache when it was translated before.
+/// The user's glossary, loaded once from disk.
+pub fn glossary(net: &Net) -> Vec<Glossary> {
+    let mut slot = GLOSSARY.lock().unwrap();
+    if slot.is_none() && !GLOSSARY_LOADED.swap(true, Ordering::SeqCst) {
+        *slot = Some(net.recall("glossary"));
+    }
+    slot.clone().unwrap_or_default()
+}
+
+pub fn set_glossary(net: &Net, list: Vec<Glossary>) -> Result<()> {
+    let clean: Vec<Glossary> = list.into_iter().map(|g| Glossary { from: g.from.trim().to_string(), to: g.to.trim().to_string() }).filter(|g| !g.from.is_empty() && !g.to.is_empty()).collect();
+    net.keep("glossary", &clean)?;
+    *GLOSSARY.lock().unwrap() = Some(clean);
+    Ok(())
+}
+
+/// Replace every glossary term in a translated text, whole words for Latin names.
+pub fn apply_glossary(text: &str, list: &[Glossary]) -> String {
+    let mut out = text.to_string();
+    for g in list {
+        let from = g.from.trim();
+        if from.is_empty() || g.to.trim().is_empty() || from == g.to.trim() {
+            continue;
+        }
+        let mut pat = regex::escape(from);
+        if from.chars().next().is_some_and(|c| c.is_alphanumeric()) {
+            pat = format!(r"\b{pat}");
+        }
+        if from.chars().last().is_some_and(|c| c.is_alphanumeric()) {
+            pat = format!(r"{pat}\b");
+        }
+        if let Ok(re) = regex::RegexBuilder::new(&pat).case_insensitive(true).build() {
+            out = re.replace_all(&out, g.to.trim()).into_owned();
+        }
+    }
+    out
+}
+
+fn exact_glossary(list: &[Glossary], text: &str) -> Option<String> {
+    let want = text.trim();
+    list.iter().find(|g| !g.from.is_empty() && g.from.trim().eq_ignore_ascii_case(want)).map(|g| g.to.trim().to_string())
+}
+
+/// Translate `text` into Chinese, from the cache when it was translated before. A hand-corrected
+/// translation or an exact glossary term wins; glossary terms also replace inside machine results.
 pub async fn or_translate(net: &Net, text: &str, to: &str, engine: Option<&str>) -> Result<Translation> {
     let k = key(to, text);
     if let Some(done) = hit(net, &k) {
         return Ok(done);
     }
-    let out = translate(&net.client, text, to, engine).await?;
-    remember(net, &k, &out);
+    let terms = glossary(net);
+    if let Some(exact) = exact_glossary(&terms, text) {
+        let out = Translation { text: exact, engine: "glossary".into() };
+        remember(net, &k, text, to, &out);
+        return Ok(out);
+    }
+    let mut out = translate(&net.client, text, to, engine).await?;
+    if !terms.is_empty() {
+        out.text = apply_glossary(&out.text, &terms);
+    }
+    remember(net, &k, text, to, &out);
     Ok(out)
 }
 
 /// Short texts, several at a time, in the order given; `None` for one every translator refused.
 pub async fn or_translate_many(net: &Net, texts: &[String], to: &str, engine: Option<&str>) -> Vec<Option<Translation>> {
     let texts: Vec<String> = texts.iter().take(64).cloned().collect();
-    let jobs = texts.into_iter().map(|t| async move {
-        if t.trim().is_empty() {
-            return None;
-        }
-        let k = key(to, &t);
-        if let Some(done) = hit(net, &k) {
-            return Some(done);
-        }
-        match translate(&net.client, &t, to, engine).await {
-            Ok(res) => {
-                remember(net, &k, &res);
-                Some(res)
+    let terms = glossary(net);
+    let jobs = texts.into_iter().map(move |t| {
+        let terms = terms.clone();
+        async move {
+            if t.trim().is_empty() {
+                return None;
             }
-            Err(_) => None,
+            let k = key(to, &t);
+            if let Some(done) = hit(net, &k) {
+                return Some(done);
+            }
+            if let Some(exact) = exact_glossary(&terms, &t) {
+                let out = Translation { text: exact, engine: "glossary".into() };
+                remember(net, &k, &t, to, &out);
+                return Some(out);
+            }
+            match translate(&net.client, &t, to, engine).await {
+                Ok(mut res) => {
+                    if !terms.is_empty() {
+                        res.text = apply_glossary(&res.text, &terms);
+                    }
+                    remember(net, &k, &t, to, &res);
+                    Some(res)
+                }
+                Err(_) => None,
+            }
         }
     });
     futures_util::stream::iter(jobs).buffered(BOTH).collect().await
+}
+
+/// Every remembered translation that knows its source text, merged with hand corrections (which win).
+pub fn entries(net: &Net) -> Vec<TranslationEntry> {
+    let mut map: HashMap<String, Saved> = {
+        let mut guard = CACHE.lock().unwrap();
+        load(net, &mut guard);
+        guard.clone().unwrap_or_default()
+    };
+    {
+        let mut over = OVERRIDES.lock().unwrap();
+        load_overrides(net, &mut over);
+        for (k, v) in over.clone().unwrap_or_default() {
+            map.insert(k, Saved { engine: "manual".into(), ..v });
+        }
+    }
+    let mut out: Vec<TranslationEntry> = map
+        .into_iter()
+        .filter(|(_, s)| !s.from.trim().is_empty())
+        .map(|(k, s)| TranslationEntry { key: k, from: s.from, to: if s.to.is_empty() { "zh".into() } else { s.to }, text: s.text, engine: s.engine })
+        .collect();
+    out.sort_by(|a, b| a.from.to_lowercase().cmp(&b.from.to_lowercase()));
+    out
+}
+
+/// Save a hand-corrected translation; it is used from now on instead of the machine answer.
+pub fn set_override(net: &Net, from: &str, to: &str, text: &str) -> Result<()> {
+    ensure!(!from.trim().is_empty() && !text.trim().is_empty(), "原文和译文都不能为空");
+    let to = if to.trim().is_empty() { "zh" } else { to.trim() };
+    let k = key(to, from);
+    let mut slot = OVERRIDES.lock().unwrap();
+    load_overrides(net, &mut slot);
+    let map = slot.as_mut().unwrap();
+    map.insert(k.clone(), Saved { engine: "manual".into(), text: text.trim().to_string(), from: from.to_string(), to: to.to_string() });
+    net.keep("translation_overrides", &*map)?;
+    Ok(())
+}
+
+/// Remove a hand correction (and forget the cached row) so the translators are asked again.
+pub fn remove_override(net: &Net, from: &str, to: &str) -> Result<()> {
+    let to = if to.trim().is_empty() { "zh" } else { to.trim() };
+    let k = key(to, from);
+    {
+        let mut slot = OVERRIDES.lock().unwrap();
+        load_overrides(net, &mut slot);
+        if let Some(map) = slot.as_mut() {
+            map.remove(&k);
+            net.keep("translation_overrides", &*map)?;
+        }
+    }
+    let mut guard = CACHE.lock().unwrap();
+    load(net, &mut guard);
+    if let Some(map) = guard.as_mut() {
+        map.remove(&k);
+        let _ = net.keep(STORE, &*map);
+    }
+    Ok(())
+}
+
+/// Replace the hand corrections with the given list (used when importing a profile bundle).
+pub fn set_overrides(net: &Net, items: Vec<TranslationEntry>) -> Result<()> {
+    let map: HashMap<String, Saved> = items
+        .into_iter()
+        .filter(|e| !e.from.trim().is_empty() && !e.text.trim().is_empty())
+        .map(|e| {
+            let to = if e.to.trim().is_empty() { "zh".to_string() } else { e.to.clone() };
+            let k = key(&to, &e.from);
+            (k, Saved { engine: "manual".into(), text: e.text, from: e.from, to })
+        })
+        .collect();
+    net.keep("translation_overrides", &map)?;
+    *OVERRIDES.lock().unwrap() = Some(map);
+    Ok(())
+}
+
+/// Drop machine translations (keeps hand corrections and glossary terms).
+pub fn clear_cache(net: &Net) -> Result<()> {
+    let mut guard = CACHE.lock().unwrap();
+    load(net, &mut guard);
+    if let Some(map) = guard.as_mut() {
+        map.clear();
+        net.keep(STORE, &*map)?;
+    }
+    Ok(())
+}
+
+pub fn cache_len(net: &Net) -> usize {
+    let mut guard = CACHE.lock().unwrap();
+    load(net, &mut guard);
+    guard.as_ref().map_or(0, |m| m.len())
 }
 
 /// One piece of the text: kept as written, or translated with its hidden tokens put back.
@@ -783,5 +985,35 @@ mod tests {
                 None => println!("{n} => NOTHING"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod glossary_tests {
+    use super::*;
+
+    #[test]
+    fn glossary_terms_replace_whole_words_and_exact_matches() {
+        let list = vec![Glossary { from: "Tequila".into(), to: "龙舌兰启动器".into() }, Glossary { from: "ViceHook".into(), to: "罪恶钩子".into() }];
+        assert_eq!(apply_glossary("Install with Tequila and vicehook now", &list), "Install with 龙舌兰启动器 and 罪恶钩子 now");
+        assert_eq!(apply_glossary("Tequilaesque", &list), "Tequilaesque");
+        assert_eq!(exact_glossary(&list, "  tequila ").as_deref(), Some("龙舌兰启动器"));
+        assert!(exact_glossary(&list, "something else").is_none());
+    }
+
+    #[test]
+    fn manual_translations_and_glossary_persist_and_clear_keeps_them() {
+        let t = tempfile::tempdir().unwrap();
+        let net = Net::new(t.path().join("cache"), None).unwrap();
+        set_glossary(&net, vec![Glossary { from: "Tequila".into(), to: "龙舌兰启动器".into() }]).unwrap();
+        assert_eq!(glossary(&net).len(), 1);
+        set_override(&net, "Hold the button to open the menu", "zh", "按住按键打开菜单").unwrap();
+        let list = entries(&net);
+        assert!(list.iter().any(|e| e.engine == "manual" && e.from == "Hold the button to open the menu" && e.text == "按住按键打开菜单"));
+        clear_cache(&net).unwrap();
+        assert!(entries(&net).iter().any(|e| e.engine == "manual"), "manual translations survive clearing the machine cache");
+        remove_override(&net, "Hold the button to open the menu", "zh").unwrap();
+        assert!(entries(&net).iter().all(|e| e.engine != "manual"));
+        set_glossary(&net, vec![]).unwrap();
     }
 }

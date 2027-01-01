@@ -331,6 +331,23 @@ export function Home() {
           </Button>
         </div>
       )}
+      {s.watchUpdates.length > 0 && (
+        <div className="note watch-note">
+          <p>
+            <b>关注的模组有新版本：</b>
+            {s.watchUpdates.slice(0, 4).map((w) => `${w.name} ${w.was} → ${w.now}`).join("、")}
+            {s.watchUpdates.length > 4 ? ` 等 ${s.watchUpdates.length} 个` : ""}
+          </p>
+          <div className="row">
+            {s.watchUpdates.slice(0, 3).map((w) => (
+              <Button key={w.uid} kind="quiet" onClick={() => s.openMod(w.uid)}>
+                查看 {w.name}
+              </Button>
+            ))}
+            <Button onClick={() => void s.markWatchSeen()}>全部知道了</Button>
+          </div>
+        </div>
+      )}
       <MoveNote />
       <HuntNote />
       <CrashNote />

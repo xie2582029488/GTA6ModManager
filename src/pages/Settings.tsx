@@ -6,6 +6,10 @@ import { MyReports } from "./Report";
 import { en, t, tn, tr } from "../i18n";
 import { Loaders } from "./Loaders";
 import { Saves } from "./Saves";
+import { NetworkSettings } from "./NetworkSettings";
+import { TranslateCenter } from "./TranslateCenter";
+import { CommunityHealthSettings } from "./CommunityHealth";
+import { ProfilePanel, StoragePanel } from "./DataTools";
 
 const Line = ({ name, text, children }: { name: string; text?: ReactNode; children?: ReactNode }) => (
   <div className="set">
@@ -22,6 +26,9 @@ export const SETTINGS: [id: string, name: string][] = [
   ["folders", en("Folders")],
   ["loaders", en("Foundations")],
   ["sources", en("Mod sources")],
+  ["network", "下载与网络"],
+  ["translate", "翻译中心"],
+  ["community", "社区健康度"],
   ["look", en("Look and sound")],
   ["behaviour", en("Behaviour")],
   ["saves", en("Game saves")],
@@ -558,6 +565,10 @@ export function SettingsPage() {
         </section>
       )}
 
+      {view === "network" && <NetworkSettings />}
+      {view === "translate" && <TranslateCenter />}
+      {view === "community" && <CommunityHealthSettings />}
+
       {view === "look" && (
         <section className="panel">
           <h2>{t("Look and sound")}</h2>
@@ -652,6 +663,7 @@ export function SettingsPage() {
       {view === "saves" && <Saves />}
 
       {view === "backups" && (
+        <>
         <section className="panel">
           <h2>{t("Backups")}</h2>
           <p className="soft">{t("Palm copies every file before it replaces or removes it.")}</p>
@@ -709,6 +721,9 @@ export function SettingsPage() {
             </Line>
           ))}
         </section>
+        <ProfilePanel />
+        <StoragePanel />
+        </>
       )}
 
       {view === "agents" && <Agents save={save} />}

@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -82,6 +82,92 @@ const GH_MIRRORS: &[&str] = &[
     "https://github.moeyy.xyz/",
     "https://mirror.ghproxy.com/",
 ];
+/// The mirrors in use: the user's ordered list, or the defaults above.
+static MIRRORS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(default_mirrors()));
+/// How GitHub release files pick a route: 0 = probe direct and mirrors (auto), 1 = direct only, 2 = mirrors only.
+static MODE: AtomicU8 = AtomicU8::new(0);
+
+pub fn default_mirrors() -> Vec<String> {
+    GH_MIRRORS.iter().map(|m| (*m).to_string()).collect()
+}
+
+/// Apply the network settings. An empty mirror list falls back to the defaults.
+pub fn configure(mirrors: &[String], mode: &str) {
+    let mut clean: Vec<String> = mirrors.iter().map(|m| m.trim().to_string()).filter(|m| m.starts_with("https://") || m.starts_with("http://")).map(|m| if m.ends_with('/') { m } else { format!("{m}/") }).collect();
+    if clean.is_empty() {
+        clean = default_mirrors();
+    }
+    *MIRRORS.lock().unwrap_or_else(|e| e.into_inner()) = clean;
+    MODE.store(match mode {
+        "direct" => 1,
+        "mirror" => 2,
+        _ => 0,
+    }, Ordering::Relaxed);
+}
+
+fn mirror_list() -> Vec<String> {
+    MIRRORS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// A source line the download page can test: the direct address or one mirror, with speed.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorTest {
+    pub label: String,
+    pub mirror: bool,
+    pub url: String,
+    pub ok: bool,
+    pub ms: u64,
+    pub kbps: u64,
+}
+
+/// Probe the direct address and every mirror in parallel for the settings page: latency and speed on a small range.
+pub async fn test_sources(client: &reqwest::Client, mirrors: &[String], sample: &str) -> Vec<MirrorTest> {
+    let mut jobs = Vec::new();
+    jobs.push((format!("直连 github.com"), false, sample.to_string()));
+    for m in mirrors {
+        let base = if m.ends_with('/') { m.clone() } else { format!("{m}/") };
+        let host = reqwest::Url::parse(&base).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_else(|| base.clone());
+        jobs.push((host, true, format!("{base}{sample}")));
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for (i, (label, mirror, url)) in jobs.into_iter().enumerate() {
+        let client = client.clone();
+        set.spawn(async move {
+            let started = Instant::now();
+            let mut ok = false;
+            let mut kbps = 0u64;
+            let work = async {
+                let resp = client.get(&url).header("Range", "bytes=0-131071").send().await.ok()?;
+                let code = resp.status().as_u16();
+                if code != 200 && code != 206 {
+                    return None;
+                }
+                let html = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|t| t.to_ascii_lowercase().starts_with("text/html"));
+                if html {
+                    return None;
+                }
+                let bytes = resp.bytes().await.ok()?;
+                (!bytes.is_empty()).then_some(bytes.len())
+            };
+            let got = tokio::time::timeout(Duration::from_secs(9), work).await.ok().flatten();
+            let ms = started.elapsed().as_millis() as u64;
+            if let Some(n) = got {
+                ok = true;
+                kbps = (n as u64 * 1000 / ms.max(1)) / 1024;
+            }
+            (i, MirrorTest { label, mirror, url, ok, ms, kbps })
+        });
+    }
+    let mut list: Vec<(usize, MirrorTest)> = Vec::new();
+    while let Some(done) = set.join_next().await {
+        if let Ok(x) = done {
+            list.push(x);
+        }
+    }
+    list.sort_by_key(|(i, _)| *i);
+    list.into_iter().map(|(_, v)| v).collect()
+}
 /// How long one source gets to answer a tiny probe with the first bytes of the file.
 const PROBE_TIMEOUT: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(7) };
 /// The first kilobyte is enough to tell a working mirror from an error page or a dead one.
@@ -92,12 +178,12 @@ fn is_github_release(url: &str) -> bool {
     url.starts_with("https://github.com/") && url.contains("/releases/download/")
 }
 
-/// Mirror addresses for a GitHub release file, in the order they are listed above.
+/// Mirror addresses for a GitHub release file, in the order the user set them (defaults when unset).
 fn mirror_urls(url: &str) -> Vec<String> {
     if !is_github_release(url) {
         return Vec::new();
     }
-    GH_MIRRORS.iter().map(|m| format!("{m}{url}")).collect()
+    mirror_list().iter().map(|m| format!("{m}{url}")).collect()
 }
 
 /// Ask one address for the first kilobyte and wait until some of it actually arrives.
@@ -328,6 +414,26 @@ impl Downloads {
     pub fn pause(&self, id: &str) {
         self.signal(id, PAUSE);
     }
+    /// Pause every active or waiting download. Keeps the half-received files for resuming.
+    pub fn pause_all(&self) {
+        let ids: Vec<String> = self.list().into_iter().filter(|i| matches!(i.state, State::Active | State::Queued)).map(|i| i.id).collect();
+        for id in ids {
+            self.pause(&id);
+            self.edit(&id, true, |i| {
+                if matches!(i.state, State::Active | State::Queued) {
+                    i.state = State::Paused;
+                    i.speed = 0;
+                }
+            });
+        }
+    }
+    /// Start every paused download again.
+    pub fn resume_all(self: &Arc<Self>) {
+        let ids: Vec<String> = self.list().into_iter().filter(|i| i.state == State::Paused).map(|i| i.id).collect();
+        for id in ids {
+            self.start(&id);
+        }
+    }
     /// Stop and remove, including whatever was downloaded so far.
     pub fn cancel(&self, id: &str) {
         if !self.signal(id, CANCEL) {
@@ -356,12 +462,19 @@ impl Downloads {
 
     /// Pick the quickest answer for a GitHub release file: github.com itself or any working mirror.
     /// None for every other host (used as it is) and when nothing answered (left to the direct + API route).
-    async fn pick_source(&self, item: &Item) -> Option<String> {
+    /// In mirror-only mode only mirrors are tried and an error is returned when none answers.
+    async fn pick_source(&self, item: &Item) -> Result<Option<String>> {
         if !is_github_release(&item.url) {
-            return None;
+            return Ok(None);
         }
+        let mode = MODE.load(Ordering::Relaxed);
+        if mode == 1 {
+            return Ok(None);
+        }
+        let mirrors = mirror_urls(&item.url);
+        let candidates: Vec<String> = if mode == 2 { mirrors.clone() } else { std::iter::once(item.url.clone()).chain(mirrors.iter().cloned()).collect() };
         let mut set = tokio::task::JoinSet::new();
-        for url in std::iter::once(item.url.clone()).chain(mirror_urls(&item.url)) {
+        for url in candidates {
             let client = self.net.client.clone();
             set.spawn(async move {
                 let took = probe(&client, &url).await;
@@ -375,17 +488,20 @@ impl Downloads {
                 let at = reqwest::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
                 let which = if mirror { format!("mirror {at}") } else { format!("direct {at}") };
                 self.say(item, &format!("source picked in {} ms: {which}", took.as_millis()));
-                return Some(url);
+                return Ok(Some(url));
             }
         }
-        None
+        if mode == 2 {
+            anyhow::bail!("当前设为「仅用 GitHub 镜像」，但所有镜像都没有响应。换一个镜像，或在设置 → 下载与网络 里改回「自动」或「直连优先」。");
+        }
+        Ok(None)
     }
 
     async fn transfer(&self, id: &str, signal: &AtomicU8) -> Result<End> {
         let item = self.get(id)?;
         let tmp = part(&item.path);
         let picked = tokio::select! {
-            p = self.pick_source(&item) => p,
+            p = self.pick_source(&item) => p?,
             () = stopped(signal) => return Ok(End::Stopped(signal.load(Ordering::SeqCst))),
         };
         let source = picked.unwrap_or_else(|| item.url.clone());

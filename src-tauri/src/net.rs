@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Mutex,
+        LazyLock, Mutex, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -23,6 +23,40 @@ use crate::{
 
 /// Identifies the program and nothing about the person using it.
 const AGENT: &str = concat!("GTA6ModManager/", env!("CARGO_PKG_VERSION"));
+
+/// Application-wide proxy address (http://, https://, socks5:// or socks5h://). Empty: direct / system.
+static PROXY_URL: LazyLock<RwLock<String>> = LazyLock::new(|| RwLock::new(String::new()));
+
+/// Set the proxy used by every HTTP client built afterwards. An empty string turns it off.
+pub fn set_proxy(url: &str) {
+    *PROXY_URL.write().unwrap_or_else(|e| e.into_inner()) = url.trim().to_string();
+}
+
+pub fn proxy_url() -> String {
+    PROXY_URL.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Apply the app-wide proxy (when set) to a client builder.
+pub fn apply_proxy(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    let url = proxy_url();
+    if url.is_empty() {
+        return builder;
+    }
+    match reqwest::Proxy::all(&url) {
+        Ok(p) => builder.proxy(p),
+        Err(_) => builder,
+    }
+}
+
+/// A client with a longer read timeout, for AI replies that take a while to write, using the proxy too.
+pub fn long_client() -> Result<reqwest::Client> {
+    apply_proxy(reqwest::Client::builder())
+        .user_agent(AGENT)
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(120))
+        .build()
+        .context("Cannot prepare the network client")
+}
 
 pub struct Net {
     pub client: reqwest::Client,
@@ -71,7 +105,7 @@ impl Net {
         let stand_in = std::env::var("PALM_GITHUB_API").ok().filter(|_| cfg!(debug_assertions));
         // The same for the report inbox and the modpack server: see `report::inbox` and `modpacks::server`.
         let local = cfg!(debug_assertions) && ["PALM_REPORTS_URL", "PALM_MODPACKS_URL"].iter().any(|n| std::env::var_os(n).is_some());
-        let client = reqwest::Client::builder()
+        let client = apply_proxy(reqwest::Client::builder())
             .user_agent(AGENT)
             .https_only(stand_in.is_none() && !local && !cfg!(test))
             .connect_timeout(Duration::from_secs(15))
@@ -430,7 +464,7 @@ fn starts_as_picture(file: &std::path::Path) -> bool {
 
 /// Which site a file is really on: the one asked may only point to another, and errors name the first.
 pub async fn holder(url: &str) -> Option<String> {
-    let client = reqwest::Client::builder().user_agent(AGENT).redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(8)).build().ok()?;
+    let client = apply_proxy(reqwest::Client::builder()).user_agent(AGENT).redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(8)).build().ok()?;
     let mut at = reqwest::Url::parse(url).ok()?;
     for _ in 0..5 {
         let Ok(r) = client.get(at.clone()).send().await else { break };
