@@ -92,16 +92,31 @@ def main() -> int:
     detail_dir.mkdir(parents=True, exist_ok=True)
 
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def save_if_changed(path: Path, text: str, compare) -> bool:
+        """Write only when the meaningful payload changed (ignores the refresh timestamp)."""
+        if path.exists():
+            try:
+                old_text = path.read_text(encoding="utf-8")
+                if compare(json.loads(old_text), json.loads(text)):
+                    return False
+            except Exception:  # noqa: BLE001
+                pass
+        path.write_text(text, encoding="utf-8")
+        return True
+
     summary = {"at": now, "total": len(packs), "packs": packs}
-    (OUT / "packs.json").write_text(json.dumps(summary, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    (OUT / "stars.json").write_text(json.dumps(stars, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    changed = save_if_changed(OUT / "packs.json", json.dumps(summary, ensure_ascii=False, separators=(",", ":")), lambda a, b: a.get("packs") == b.get("packs") and a.get("total") == b.get("total"))
+    save_if_changed(OUT / "stars.json", json.dumps(stars, ensure_ascii=False, separators=(",", ":")), lambda a, b: a.get("stars") == b.get("stars"))
 
     wanted = {f"{pid}.json" for pid in details}
     for old in detail_dir.glob("*.json"):
         if old.name not in wanted:
             old.unlink()
+            changed = True
     for pid, detail in details.items():
-        (detail_dir / f"{pid}.json").write_text(json.dumps(detail, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        if save_if_changed(detail_dir / f"{pid}.json", json.dumps(detail, ensure_ascii=False, separators=(",", ":")), lambda a, b: a == b):
+            changed = True
 
     print(f"snapshot ok: {len(packs)} packs (server total {total}) at {now}")
     return 0
