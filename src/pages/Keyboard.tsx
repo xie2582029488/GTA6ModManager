@@ -79,6 +79,8 @@ export function Keyboard({ all, shared, canEdit, onEdit }: { all: ModKeys[]; sha
     <section className="part board">
       <h2>{t("Keyboard")}</h2>
       <div className="row key-legend">
+        <span className="k-on">{t("In use")}</span>
+        <span className="k-free">{t("Free")}</span>
         {(Object.keys(names) as Kind[])
           .filter((k) => uses.some((u) => u.kind === k))
           .map((k) => (
@@ -167,7 +169,7 @@ export function Keyboard({ all, shared, canEdit, onEdit }: { all: ModKeys[]; sha
           </ul>
         </div>
       )}
-      {!whole ? null : shown.length > 0 ? (
+      {shown.length > 0 ? (
         <ul className="picked" aria-live="polite">
           {shown.map((u, i) => (
             <li key={i}>
@@ -183,9 +185,9 @@ export function Keyboard({ all, shared, canEdit, onEdit }: { all: ModKeys[]; sha
             </li>
           ))}
         </ul>
-      ) : (
+      ) : whole ? (
         <p className="soft">{board.game.length ? t("Click a key to see everything on it. The game's keys come from JF PC Native Controls.") : t("Click a key to see everything on it.")}</p>
-      )}
+      ) : null}
     </section>
   );
 }

@@ -138,7 +138,7 @@ pub(super) fn markdown(html: &str) -> String {
     for (from, to) in [
         (r#"(?i)<a\s[^>]*href="(https://[^"\s)]+)"[^>]*>(.*?)</a>"#, "[$2]($1)"),
         (r"(?i)<h[1-6][^>]*>", "\n\n## "),
-        (r"(?i)</?(?:strong|b)>", "**"),
+        (r"(?i)</?(?:strong|b)(?:\s[^>]*)?>", "**"),
         (r"(?i)<li[^>]*>(?:\s*<p>)?", "\n- "),
         (r"(?i)<br\s*/?>", "  \n"),
         (r"(?i)</?(?:p|ul|ol|h[1-6]|blockquote)(?:\s[^>]*)?>", "\n\n"),

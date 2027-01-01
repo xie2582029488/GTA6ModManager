@@ -182,20 +182,24 @@ fn vice_at(n: usize) -> String {
 
 fn vice_read(html: &str) -> (Vec<ModInfo>, usize) {
     static LINKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/mods\?page=(\d{1,4})\b").unwrap());
-    let cards = html.split(r#"class="mod-card""#).skip(1);
-    (cards.filter_map(|c| vice_mod(c.split("</a>").next()?)).collect(), last_page(html, &LINKS))
+    // The list is a row of <article class="card"> … </article> (the site's layout since 2027-01).
+    let cards = html.split(r#"<article class="card">"#).skip(1);
+    (cards.filter_map(|c| vice_mod(c.split("</article>").next()?)).collect(), last_page(html, &LINKS))
 }
 
 fn vice_mod(card: &str) -> Option<ModInfo> {
     static REPO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9-]+/([\w.-]+)$").unwrap());
     let get = |re: &str| Regex::new(re).unwrap().captures(card).map(|c| unescape(c[1].trim())).filter(|t| !t.is_empty());
-    let slug = get(r#"href="https://vicemods\.net/mods/([a-z0-9-]+)""#)?;
+    // The card's link is the slug; the title sits beside it in the same tag.
+    let slug = get(r#"class="titlelink" href="https://vicemods\.net/mods/([a-z0-9-]+)""#)?;
     // Keywright under its former name; GTAHub lists it.
     if slug == "mod-sdk" {
         return None;
     }
-    let title = get(r"(?s)<h3>(.*?)</h3>")?;
+    let title = get(r#"class="titlelink"[^>]*title="([^"]*)""#)?;
     let summary = get(r#"(?s)<p class="desc">(.*?)</p>"#).unwrap_or_default();
+    // A few cards begin their text with a stray colon.
+    let summary = summary.trim_start_matches([':', '：']).trim().to_string();
     // Mods the site's team brought over from GitHub are titled `owner/repository`.
     let (name, repo_url) = match REPO.captures(&title) {
         Some(c) => (c[1].to_string(), format!("https://github.com/{title}")),
@@ -203,8 +207,9 @@ fn vice_mod(card: &str) -> Option<ModInfo> {
     };
     static PROGRAM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)launcher\)?$|\bmod manager\b").unwrap());
     static WEAPON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)rocket|grenade|missile").unwrap());
-    let section = get(r#"mod-category">([^<]*)<"#).unwrap_or_default();
-    let author = get(r#"(?s)<span class="name">(.*?)</span>"#).unwrap_or_default();
+    // <span class="badge" …><svg …/></svg> Vehicles</span>
+    let section = get(r#"(?s)<span class="badge"[^>]*>.*?</svg>\s*([^<]*)</span>"#).unwrap_or_default();
+    let author = get(r#"(?s)<div class="author">.*?<span class="trunc">(.*?)</span>"#).unwrap_or_default();
     // Launchers are no mods, and VIper mods only come through VIper's own launcher.
     if author.eq_ignore_ascii_case("viper-mods") || PROGRAM.is_match(&name) && !WEAPON.is_match(&name) {
         return None;
@@ -216,11 +221,12 @@ fn vice_mod(card: &str) -> Option<ModInfo> {
         name,
         summary,
         author,
-        downloads: get(r"fa-download[^>]*></i>\s*([\d.,]+K?)").map_or(0, |n| match n.strip_suffix('K') {
+        // <span title="Downloads">…<span class="sr">Downloads:</span>1.2K</span>
+        downloads: get(r#"(?s)title="Downloads">.*?Downloads:</span>\s*([\d.,]+K?)"#).map_or(0, |n| match n.strip_suffix('K') {
             Some(k) => (k.parse::<f32>().unwrap_or(0.0) * 1000.0) as u32,
             None => n.replace([',', '.'], "").parse().unwrap_or(0),
         }),
-        image: get(r#"<img src="(https://vicemods\.net/storage/[^"]+)""#),
+        image: get(r#"<img\s+src="(https://vicemods\.net/storage/[^"]+)""#),
         page: format!("{VICE_LIST}/{slug}"),
         repo_url,
         ..Default::default()
@@ -231,11 +237,13 @@ fn vice_mod(card: &str) -> Option<ModInfo> {
 fn read_page(m: &ModInfo, html: &str) -> Page {
     static LIBERTY_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?s)<div class="article_block[^"]*">(.*?)</div>"#).unwrap());
     static VICE_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?s)<div class="markdown">(.*?)</div>"#).unwrap());
+    // Since 2027-01 the page's "About this mod" sits in <div class="prose"> inside <section class="part" id="about">.
+    static VICE_PROSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?s)<div class="prose">(.*?)</div>"#).unwrap());
     let blocks = if m.source == LIBERTY {
         let from = html.find(r#"itemprop="description""#).map_or("", |i| &html[i..]);
         LIBERTY_TEXT.captures_iter(from).map(|c| c[1].to_string()).collect::<Vec<_>>().join("\n")
     } else {
-        VICE_TEXT.captures(html).map(|c| c[1].to_string()).unwrap_or_default()
+        VICE_PROSE.captures(html).or_else(|| VICE_TEXT.captures(html)).map(|c| c[1].to_string()).unwrap_or_default()
     };
     let named = json_blocks(html).find_map(|v| v["isBasedOn"].as_str().map(str::to_owned)).or_else(|| Some(m.repo_url.clone()));
     Page { version: m.version.clone(), about: markdown(&blocks), home: named.as_deref().and_then(github_repo) }
@@ -411,14 +419,19 @@ mod tests {
 
     #[test]
     fn reads_vicemods() {
-        let card = |slug: &str, title: &str| format!(r#"<a class="mod-card" href="https://vicemods.net/mods/{slug}"><span class="mod-category">Vehicles</span><img src="https://vicemods.net/storage/a.jpg"><h3>{title}</h3><p class="desc">Go &amp; ride</p><span class="name">Claus</span><i class="fas fa-download"></i> 1.2K</span></a>"#);
+        // The layout of 2027-01: <article class="card"> with a badge, a titlelink and a stats row.
+        let card = |slug: &str, title: &str| format!(
+            r#"<article class="card"><div class="art"><img  src="https://vicemods.net/storage/mods/thumbnails/a.jpg" alt="{title}" width="800" height="450"><span class="badge" style="--tint:#fff"><svg class="i" viewBox="0 0 24 24"><path d="M0 0"/></svg> Vehicles</span></div><div class="info"><h3><a class="titlelink" href="https://vicemods.net/mods/{slug}" title="{title}">{title}</a></h3><p class="desc">: Go &amp; ride</p><div class="author"><span class="avatar"><span aria-hidden="true">C</span></span><span class="trunc">Claus</span></div><div class="stat"><span title="Downloads"><svg class="i"></svg><span class="sr">Downloads:</span>1.2K</span><span class="views" title="Views"><span class="sr">Views:</span>5</span><span class="end" title="Added Jan 1, 2027">13m ago</span></div></div></article>"#
+        );
         let html = format!(r#"{}{}<a href="https://vicemods.net/mods?page=26">26</a>"#, card("claus-gsvicebike", "Claus-GS/ViceBike"), card("sundial", "Sundial"));
-        let html = html + &card("ember", "Ember Launcher") + &card("fpv", "FPV Drone").replace("Claus<", "viper-mods<");
+        let html = html + &card("ember", "Ember Launcher") + &card("fpv", "FPV Drone").replace(r#"<span class="trunc">Claus</span>"#, r#"<span class="trunc">viper-mods</span>"#);
         let (mods, last) = vice_read(&html);
         assert_eq!((mods.len(), last), (2, 26));
         let m = &mods[0];
-        assert_eq!((m.name.as_str(), m.repo_url.as_str(), m.summary.as_str(), m.downloads), ("ViceBike", "https://github.com/Claus-GS/ViceBike", "Go & ride", 1200));
-        let p = read_page(&mods[1], r#"<script type="application/ld+json">{"isBasedOn":"https://github.com/JGtm/Sundial"}</script><div class="markdown"><p>Long sunsets</p></div>"#);
+        assert_eq!((m.name.as_str(), m.repo_url.as_str(), m.summary.as_str(), m.downloads, m.category.as_str()), ("ViceBike", "https://github.com/Claus-GS/ViceBike", "Go & ride", 1200, "vehicles"));
+        assert_eq!(m.image.as_deref(), Some("https://vicemods.net/storage/mods/thumbnails/a.jpg"));
+        assert_eq!(m.author, "Claus");
+        let p = read_page(&mods[1], r#"<script type="application/ld+json">{"isBasedOn":"https://github.com/JGtm/Sundial"}</script><div class="prose"><p>Long sunsets</p></div>"#);
         assert_eq!((p.about.as_str(), p.home.as_deref()), ("Long sunsets", Some("JGtm/Sundial")));
         assert_eq!(github_repo("https://github.com/JGtm/Sundial/releases"), None);
     }

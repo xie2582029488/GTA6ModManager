@@ -26,7 +26,7 @@ export function Splash({ stage }: { stage: Stage }) {
       <i className="haze" aria-hidden />
       <div className="splash-in">
         <img src={logo} alt="" width={112} height={112} />
-        <b>Palm</b>
+        <b>{t("Mod manager")}</b>
         <small>{t("Mods for GTA VI")}</small>
         <span className="steps-bar" aria-hidden>
           <i className={stage === "setup" ? "now" : "done"} />

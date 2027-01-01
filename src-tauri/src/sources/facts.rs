@@ -58,8 +58,9 @@ pub type Facts = HashMap<String, Fact>;
 
 pub const IMAGE_HOSTS: &[&str] = &[
     "raw.githubusercontent.com", "github.com", "user-images.githubusercontent.com",
-    "camo.githubusercontent.com", "codeberg.org", "codefloe.com", "gitlab.com", "media.gta6-mods.io",
+    "camo.githubusercontent.com", "codeberg.org", "codefloe.com", "gitlab.com", "gitgud.io", "media.gta6-mods.io",
     "img.gta6-mods.fr", "files.libertycity.net", "vicemods.net", "git.gtahub.st", "repository-images.githubusercontent.com",
+    "vreone.cn",
 ];
 
 static GTA_VI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:\b|_)(?:gta|grand theft auto)[\s_-]*(?:vi|6)(?:\b|[_-])").unwrap());
@@ -108,6 +109,9 @@ pub fn verified(m: &ModInfo, f: Option<&Fact>) -> bool {
     }
     if [super::gta6modsfr::ID, super::boards::LIBERTY, super::boards::VICE, super::aviary::ID, super::gtahub::ID].contains(&m.source.as_str()) {
         return true; // the site, or its section Palm reads, takes GTA 6 mods only, each with a file
+    }
+    if m.source == super::jsonlist::VREONE || m.source.starts_with(super::jsonlist::CUSTOM) {
+        return true; // a JSON list kept for GTA VI on Tequila, or one the user added
     }
     let vi = names_gta_vi(&format!("{} {} {}", m.name, m.summary, m.repo))
         // Testers only report on builds of GTA VI, so a success there proves the game.

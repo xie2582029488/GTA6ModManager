@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Bug, Copy, ExternalLink, EyeOff, FolderOpen, ShieldAlert, Skull, UserCheck } from "lucide-react";
-import { ago, api, day, versionText, pickFolder, pickLauncher, pickRunner, type Backup, type GitHub, type Settings } from "../api";
+import { Bug, Copy, ExternalLink, EyeOff, FolderOpen, Plus, ShieldAlert, Skull, UserCheck } from "lucide-react";
+import { ago, api, day, versionText, pickFolder, pickLauncher, pickRunner, type Backup, type GitHub, type McpClient, type Settings } from "../api";
 import { Button, Head, Link, Modal, Restart, Switch, Tabs, useStore } from "../ui";
 import { MyReports } from "./Report";
 import { en, t, tn, tr } from "../i18n";
@@ -56,8 +56,31 @@ type Ask = { title: string; text: string; go: string; run: () => Promise<unknown
 function Agents({ save }: { save: (p: Partial<Settings>) => Promise<boolean> }) {
   const s = useStore();
   const command = `"${s.boot.exe}" --mcp`;
-  const config = JSON.stringify({ mcpServers: { palm: { command: s.boot.exe, args: ["--mcp"] } } }, null, 2);
+  const config = JSON.stringify({ mcpServers: { gta6modmanager: { command: s.boot.exe, args: ["--mcp"] } } }, null, 2);
   const copy = (text: string) => void s.attempt(() => navigator.clipboard.writeText(text), t("Copied"));
+  const [clients, setClients] = useState<McpClient[]>([]);
+  const [mcpBusy, setMcpBusy] = useState("");
+  const load = () => void api.mcpClients().then(setClients, () => {});
+  useEffect(load, [s.tick, s.boot.settings.agentsOn]);
+  const connect = async (id: string) => {
+    setMcpBusy(id);
+    await s.attempt(async () => {
+      const c = await api.mcpConnect(id);
+      await s.reload();
+      s.toast(t("Connected. Restart {name} to use it.", { name: c.name }));
+    });
+    load();
+    setMcpBusy("");
+  };
+  const disconnect = async (id: string) => {
+    setMcpBusy(id);
+    await s.attempt(async () => {
+      const c = await api.mcpDisconnect(id);
+      s.toast(t("Disconnected from {name}.", { name: c.name }));
+    });
+    load();
+    setMcpBusy("");
+  };
   return (
     <section className="panel">
       <h2>{t("AI agents")}</h2>
@@ -87,8 +110,39 @@ function Agents({ save }: { save: (p: Partial<Settings>) => Promise<boolean> }) 
       </Line>
       <pre className="log snippet">{config}</pre>
       <p className="soft">
-        {t("Scripts run the same tools with JSON output:")} <span className="path">palm.exe --json</span> {t("lists them,")} <span className="path">palm.exe --json status</span> {t("runs one.")}
+        {t("Scripts run the same tools with JSON output:")} <span className="path">GTA6ModManager.exe --json</span> {t("lists them,")} <span className="path">GTA6ModManager.exe --json status</span> {t("runs one.")}
       </p>
+      <h3>{t("One-click connect")}</h3>
+      <p className="soft">{t("Writes the connection into the settings of the AI clients on this PC, and turns the switch above on. Clients not listed, such as Doubao, take the JSON above.")}</p>
+      <ul className="mcp-clients">
+        {clients.map((c) => (
+          <li key={c.id}>
+            <div>
+              <b>{c.name}</b>
+              <small className="path">{c.path}</small>
+            </div>
+            {c.connected ? (
+              <Button busy={mcpBusy === c.id} onClick={() => void disconnect(c.id)}>
+                {t("Disconnect")}
+              </Button>
+            ) : c.installed || c.exists ? (
+              <Button kind="main" busy={mcpBusy === c.id} onClick={() => void connect(c.id)}>
+                {t("Connect")}
+              </Button>
+            ) : (
+              <span className="soft">{t("Not installed")}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <h3>{t("How to connect an AI assistant")}</h3>
+      <ol className="mcp-guide">
+        <li>{t("Turn on Let AI agents connect above; pressing Connect does that for you.")}</li>
+        <li>{t("Under One-click connect press Connect beside your AI client. For clients not listed, such as Doubao, copy the JSON above and paste it into the client's own MCP settings.")}</li>
+        <li>{t("Restart the AI client so that it reads its settings again.")}</li>
+        <li>{t("Ask it, for example: search the GTA6 mods for bank heist, or which mods do I have installed.")}</li>
+        <li>{t("To let it install, update, switch and uninstall mods, turn on AI agents may change mods as well.")}</li>
+      </ol>
         </>
       )}
     </section>
@@ -200,6 +254,8 @@ export function SettingsPage() {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [danger, setDanger] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** The little form for a source the user adds: its name and the address of its JSON list. */
+  const [sourceForm, setSourceForm] = useState<{ name: string; url: string } | null>(null);
   useEffect(() => {
     void api.backups().then(setBackups);
   }, [s.tick]);
@@ -212,6 +268,17 @@ export function SettingsPage() {
   /** Discover lists mods that are only a program while they are allowed. */
   const programs = async (allowPrograms: boolean) => {
     if (await save({ allowPrograms })) void s.refreshCatalogue(false);
+  };
+  const addSource = async () => {
+    if (!sourceForm || !sourceForm.url.trim()) return;
+    const ok = await save({ customSources: [...(set.customSources ?? []), { id: "", name: sourceForm.name.trim(), url: sourceForm.url.trim() }] });
+    if (ok) {
+      setSourceForm(null);
+      void s.refreshCatalogue(false);
+    }
+  };
+  const dropSource = async (id: string) => {
+    if (await save({ customSources: (set.customSources ?? []).filter((x) => x.id !== id) })) void s.refreshCatalogue(false);
   };
   const folder = async (title: string, k: "modsDir" | "gameDir" | "downloadDir") => {
     const p = await pickFolder(title);
@@ -352,6 +419,31 @@ export function SettingsPage() {
               </Line>
             );
           })}
+          {(s.boot.customSources ?? []).map((x) => {
+            const state = s.catalogue?.sources.find((i) => i.id === x.id);
+            const why = state?.error ? ` ${tr(state.error)}` : "";
+            return (
+              <Line
+                key={x.id}
+                name={x.name}
+                text={
+                  <>
+                    <span className="path">{x.home}</span>
+                    {state?.fetchedAt ? `. ${t("{n} mods, read {when}.", { n: state.count, when: ago(state.fetchedAt) })}` : why || `. ${tr(x.access)}`}
+                  </>
+                }
+              >
+                <Button kind="quiet" onClick={() => void dropSource(x.id)}>
+                  {t("Remove")}
+                </Button>
+              </Line>
+            );
+          })}
+          <Line name={t("Your own sources")} text={t("Add a site that publishes its GTA VI mods as one JSON list, shaped like Vre+'s (vreone.cn/api/tequila/mods.json).")}>
+            <Button icon={<Plus size={15} />} onClick={() => setSourceForm({ name: "", url: "" })}>
+              {t("Add a source")}
+            </Button>
+          </Line>
           {toggle("pagesInBrowser", t("Open mod pages in my browser"), t("For sites that let only people download. Your browser can translate the page. Palm then takes the file from your Downloads folder."))}
           <GitHubSignIn />
           <Line name={t("Saved listings and pictures")} text={t("Palm keeps these so it asks each site as little as possible.")}>
@@ -492,7 +584,17 @@ export function SettingsPage() {
 
       {view === "about" && (
         <section className="panel">
-          <h2>Palm {versionText(s.boot)}</h2>
+          <h2>{t("GTA6 模组管理器")} {versionText(s.boot)}</h2>
+          <dl className="facts">
+            <div>
+              <dt>{t("Author")}</dt>
+              <dd>孤独的狼</dd>
+            </div>
+            <div>
+              <dt>{t("Original project")}</dt>
+              <dd>{t("Based on the open-source project Palm (its authors and contributors, Stefan Knaak (@corgan2222) among them). This build is an unofficial derivative by 孤独的狼, not a release of the original authors. MIT License.")}</dd>
+            </div>
+          </dl>
           <Line name={t("Update Palm automatically")} text={t("Checked when Palm starts. New versions come from Palm's own GitHub releases. A Palm two or more releases behind must be updated, even with this off.")}>
             <Button
               onClick={() =>
@@ -554,6 +656,30 @@ export function SettingsPage() {
       {log !== null && (
         <Modal wide title={t("Log")} onClose={() => setLog(null)}>
           <pre className="log">{log || t("Empty")}</pre>
+        </Modal>
+      )}
+      {sourceForm && (
+        <Modal
+          title={t("Add a source")}
+          onClose={() => setSourceForm(null)}
+          foot={
+            <>
+              <Button onClick={() => setSourceForm(null)}>{t("Cancel")}</Button>
+              <Button kind="main" disabled={!/^https:\/\/\S+$/.test(sourceForm.url.trim())} onClick={() => void addSource()}>
+                {t("Add")}
+              </Button>
+            </>
+          }
+        >
+          <label className="field">
+            {t("Source name")}
+            <input data-focus value={sourceForm.name} maxLength={40} onChange={(e) => setSourceForm({ ...sourceForm, name: e.target.value })} placeholder="Vre+" />
+          </label>
+          <label className="field">
+            {t("Address of the JSON list")}
+            <input value={sourceForm.url} spellCheck={false} onChange={(e) => setSourceForm({ ...sourceForm, url: e.target.value })} placeholder="https://example.com/mods.json" />
+          </label>
+          <p className="soft">{t("Nobody has reviewed a source you add yourself. Only add lists you trust: their names, texts and pictures are shown in Discover as written there.")}</p>
         </Modal>
       )}
       {danger && (

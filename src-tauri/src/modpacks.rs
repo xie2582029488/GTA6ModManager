@@ -36,6 +36,12 @@ fn server() -> String {
     test.unwrap_or_else(|| SERVER.into())
 }
 
+/// The address in use: the mirror the user set in the settings file (modpacksServer), else the built-in server.
+fn server_for(s: &App) -> String {
+    let own = s.settings().modpacks_server.trim().trim_end_matches('/').to_string();
+    if own.is_empty() { server() } else { own }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct For {
@@ -157,7 +163,7 @@ pub struct Here {
 // ---- Asking the server
 
 async fn ask<T: DeserializeOwned>(s: &App, method: reqwest::Method, path: &str, key: Option<&str>, body: Option<Value>) -> Result<T> {
-    let mut r = s.net.client.request(method, format!("{}/v1/{path}", server())).timeout(Duration::from_secs(20));
+    let mut r = s.net.client.request(method, format!("{}/v1/{path}", server_for(s))).timeout(Duration::from_secs(20));
     if let Some(k) = key {
         r = r.bearer_auth(k);
     }

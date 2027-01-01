@@ -134,6 +134,15 @@ pub async fn versions(net: &Net, m: &ModInfo, fresh: bool) -> Result<Vec<Release
     Ok(changelog(&String::from_utf8_lossy(&body.bytes)))
 }
 
+/// The author's own text from the page's "About this mod" part, as Markdown, for Palm's description tab.
+pub async fn page(net: &Net, m: &ModInfo, fresh: bool) -> Result<super::gta6modsfr::Page> {
+    ensure!(m.page.starts_with(PAGES), "Unusual page address: {}", m.page);
+    let body = net.get(&m.page, 6 * 3600, 6 << 20, fresh).await?;
+    let html = String::from_utf8_lossy(&body.bytes);
+    let about = super::gta6modsfr::markdown(description(&html).trim());
+    Ok(super::gta6modsfr::Page { version: m.version.clone(), about, home: None })
+}
+
 /// Is `m`, linked from this site to GitHub, already listed straight from its repository?
 pub fn same(m: &ModInfo, other: &ModInfo) -> bool {
     let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
@@ -235,5 +244,16 @@ mod tests {
         let repo = |r: &str| ModInfo { repo: r.into(), ..Default::default() };
         assert!(same(&hook, &repo("Joe/menyoo-dx12")));
         assert!(!same(&hook, &repo("joe/other")) && !same(&hook, &repo("ann/menyoo-dx12")) && !same(&m, &repo("maf/real-handling")));
+    }
+
+    #[test]
+    fn reads_the_about_part_as_markdown_for_the_description_tab() {
+        let html = r#"<h2>About this mod</h2><div class="showcase"><p>Source code here: <a href="https://gitlab.com/a/b" data-leave="" class="x">https://gitlab.com/a/b</a></p><p>Note: you don&#x27;t need this.</p><h4 class="t">Features</h4><ul class="flex"><li class="a">One</li><li class="a"><strong class="font-semibold text-fg">Two</strong></li></ul></div><dialog>comments</dialog><section>more</section>"#;
+        let about = crate::sources::gta6modsfr::markdown(description(html).trim());
+        assert!(about.contains("Source code here: [https://gitlab.com/a/b](https://gitlab.com/a/b)"), "{about}");
+        assert!(about.contains("you don't need this"), "{about}");
+        assert!(about.contains("## Features"), "{about}");
+        assert!(about.contains("- One") && about.contains("**Two**"), "{about}");
+        assert!(!about.contains("comments") && !about.contains("more"), "{about}");
     }
 }

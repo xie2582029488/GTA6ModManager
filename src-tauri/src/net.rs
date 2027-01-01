@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// Identifies the program and nothing about the person using it.
-const AGENT: &str = concat!("PalmModManager/", env!("CARGO_PKG_VERSION"));
+const AGENT: &str = concat!("GTA6ModManager/", env!("CARGO_PKG_VERSION"));
 
 pub struct Net {
     pub client: reqwest::Client,

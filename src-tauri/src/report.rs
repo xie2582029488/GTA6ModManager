@@ -280,7 +280,7 @@ pub fn make(s: &App, draft: Draft, window: &[String]) -> Made {
     let failed: Vec<_> = s.downloads.list().into_iter().filter(|i| i.state == downloads::State::Failed).map(|i| json!({"mod": i.info.name, "uid": i.info.uid, "source": i.info.source, "version": i.version, "file": i.file, "from": i.url, "added": i.added, "received": i.received, "size": i.size, "error": i.error})).collect();
     files.insert("diagnostics.json".into(), page(json!({
         "made": chrono::Utc::now().to_rfc3339(),
-        "palm": {"version": env!("CARGO_PKG_VERSION"), "commit": env!("PALM_COMMIT"), "repository": env!("PALM_REPO"), "installed": app::is_installed(), "debug": cfg!(debug_assertions)},
+        "app": {"version": env!("CARGO_PKG_VERSION"), "commit": env!("PALM_COMMIT"), "repository": env!("PALM_REPO"), "installed": app::is_installed(), "debug": cfg!(debug_assertions)},
         "system": {"os": os, "architecture": std::env::consts::ARCH, "memoryMb": memory},
         "game": {"chosen": game.is_some(), "folder": game.as_ref().map(|g| g.0), "error": game.as_ref().and_then(|g| g.1.clone()), "build": s.game_build()},
         "modsFolder": set.mods_dir,

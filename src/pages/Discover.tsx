@@ -182,8 +182,10 @@ export function Discover() {
   const [busy, setBusy] = useState(false);
   // Only sources that are switched on, and your own links when there are any.
   const { settings } = s.boot;
-  const used = s.boot.sources.filter((x) => (x.optional ? settings.sourcesOn.includes(x.id) : !settings.sourcesOff.includes(x.id))).map((x) => [x.id, x.name]);
-  const more = <MoreSites names={s.boot.sources.filter((x) => !used.some(([id]) => id === x.id)).map((x) => x.name)} />;
+  // Built-in sources and the ones the user added in the settings.
+  const every = [...s.boot.sources, ...(s.boot.customSources ?? [])];
+  const used = every.filter((x) => (x.optional ? settings.sourcesOn.includes(x.id) : !settings.sourcesOff.includes(x.id))).map((x) => [x.id, x.name]);
+  const more = <MoreSites names={every.filter((x) => !used.some(([id]) => id === x.id)).map((x) => x.name)} />;
   const sources = [...used, ...(settings.links.length ? [["link", t(SOURCES.link)]] : [])];
   const [source, setSource] = useState(sources.some(([id]) => id === kept.source) ? kept.source : "");
   Object.assign(kept, { q, cat, sort, works, saved, fresh, today, hide, starred, easy, clean, within, list, source });

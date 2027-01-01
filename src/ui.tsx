@@ -1,14 +1,15 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Ban, Car, Check, RotateCw, Save, CircleHelp, Download, Gamepad2, Hammer, Heart, ListPlus, Loader2, type LucideIcon, Map as MapIcon, Palmtree, Plug, Radio, Shapes, Shirt, SlidersHorizontal, Sparkles, Star, ThumbsUp, Trash2, TriangleAlert, Users, Wrench, X } from "lucide-react";
 import { ago, api, CATEGORIES, day, SOURCES, thumb, VICEHOOK, VISE, type Boot, type Catalogue, type Draft, type Finding, type Installed, type Item, type Listed, type ModInfo, type Report, type Stars, type Updates, type Word } from "./api";
 import type { Job, Target } from "./install";
 import type { usePacks } from "./packs";
 import type { AiCase } from "./pages/AskAi";
 import { en, locale, t, tn, tr } from "./i18n";
+import { liveOn, translatable, useLiveMany } from "./live";
 import { named, said } from "./modtext";
 import { play } from "./sound";
 
-export type Page = "home" | "discover" | "modpacks" | "installed" | "downloads" | "runners" | "keys" | "help" | "settings";
+export type Page = "home" | "discover" | "modpacks" | "installed" | "packages" | "downloads" | "runners" | "keys" | "help" | "settings";
 
 export type Store = {
   boot: Boot;
@@ -202,10 +203,13 @@ const WIDTHS = { row: 240, tile: 560, large: 800 };
 
 /** The author's own picture. Without one, a cover drawn from the mod's name and kind. */
 export function Art({ mod, big, size = "tile" }: { mod: Pick<ModInfo, "image" | "name" | "category">; /** The author's own file, for a mod's page. */ big?: boolean; size?: keyof typeof WIDTHS }) {
-  const [got, setGot] = useState<{ of?: string | null; look: "" | "fill" | "fit" | "bad" }>({ look: "" });
+  // `try` counts a second ask after a picture did not load: the first one can fail while the network or the host is busy.
+  const [got, setGot] = useState<{ of?: string | null; look: "" | "fill" | "fit" | "bad"; try: number }>({ look: "", try: 0 });
   // Kept with its picture instead of reset by an effect: a saved picture is loaded before that would run.
-  const state = got.of === mod.image ? got.look : "";
-  const setState = (look: typeof got.look) => setGot({ of: mod.image, look });
+  const same = got.of === mod.image;
+  const state = same ? got.look : "";
+  const attempt = same ? got.try : 0;
+  const setState = (look: typeof got.look) => setGot({ of: mod.image, look, try: attempt });
   const none = !mod.image || state === "bad";
   const Icon = ICONS[mod.category] ?? Palmtree;
   return (
@@ -217,11 +221,18 @@ export function Art({ mod, big, size = "tile" }: { mod: Pick<ModInfo, "image" | 
         </span>
       ) : (
         <img
-          src={thumb(mod.image!, big ? undefined : WIDTHS[size])}
+          key={attempt}
+          src={thumb(mod.image!, big ? undefined : WIDTHS[size], attempt)}
           alt=""
           loading="lazy"
           decoding="async"
-          onError={() => setState("bad")}
+          onError={() => {
+            if (attempt < 1) {
+              const of = mod.image;
+              // Not right away: a host that just refused is often fine a moment later.
+              window.setTimeout(() => setGot((g) => (g.of === of && g.try === attempt ? { of, look: "", try: attempt + 1 } : g)), 2500);
+            } else setState("bad");
+          }}
           onLoad={(e) => {
             const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
             // Logos and long banners are shown whole instead of being cropped.
@@ -275,14 +286,17 @@ export const Runs = ({ words, short }: { words: Word[]; short?: boolean }) => (
 
 /** The same in full: what is known about each runner, and from whom. */
 export function RunList({ words }: { words: Word[] }) {
+  const list = current(words);
+  // Lines the check dictionary has no Chinese for are sent to the live translators.
+  const live = useLiveMany(list.map((w) => w.text).filter((s) => !!s && tr(s) === s && translatable(s)));
   return (
     <ul className="run-list">
-      {current(words).map((w) => (
+      {list.map((w) => (
         <li key={w.runner}>
           <Run word={w} />
           <div>
             <b>{t(WORD_LABEL[w.status])}</b>
-            <small>{tr(w.text)}</small>
+            <small>{tr(w.text) !== w.text ? tr(w.text) : (live[w.text] ?? w.text)}</small>
             {w.quote && <small className="quote">“{w.quote}”</small>}
           </div>
         </li>
@@ -323,6 +337,24 @@ export const verdictLook = (r: Report) => (r.verdict === "red" ? "bad" : r.verdi
 /** Installed mods that were last known to work with another game version. */
 export const gameMoved = (i: Installed) => i.health.findings.some((f) => f.fix === "seen");
 export function Findings({ list }: { list: Finding[] }) {
+  // Lines the check dictionary does not know are sent to the live translators (once for all pages).
+  const zh = liveOn();
+  const need = useMemo(() => {
+    if (!zh) return [];
+    const set = new Set<string>();
+    for (const f of list) {
+      for (const s of [f.title, f.detail, f.risk, f.advice]) {
+        if (s && tr(s) === s && translatable(s)) set.add(s);
+      }
+    }
+    return [...set];
+  }, [list, zh]);
+  const live = useLiveMany(need);
+  const say = (s: string | undefined | null) => {
+    if (!s) return "";
+    const known = tr(s);
+    return known !== s ? known : (live[s] ?? s);
+  };
   return (
     <ul className="findings">
       {list.map((f, i) => {
@@ -331,8 +363,8 @@ export function Findings({ list }: { list: Finding[] }) {
           <li key={i} className={f.level}>
             <L.icon size={17} aria-label={t(L.name)} />
             <div>
-              <b>{tr(f.title)}</b>
-              <p>{tr(f.detail)}</p>
+              <b>{say(f.title)}</b>
+              <p>{say(f.detail)}</p>
               {f.mods.length > 0 && <p>{t("Mods: {list}", { list: f.mods.join(", ") })}</p>}
               {f.files.length > 0 && (
                 <details open={f.files.length <= 3}>
@@ -348,12 +380,12 @@ export function Findings({ list }: { list: Finding[] }) {
               )}
               {f.risk && (
                 <p>
-                  <em>{t("What could happen:")}</em> {tr(f.risk)}
+                  <em>{t("What could happen:")}</em> {say(f.risk)}
                 </p>
               )}
               {f.advice && (
                 <p>
-                  <em>{t("What to do:")}</em> {tr(f.advice)}
+                  <em>{t("What to do:")}</em> {say(f.advice)}
                 </p>
               )}
               <small>
@@ -574,7 +606,7 @@ export const isUnseen = (m: Listed) => isNew(m) && Date.parse(m.listed!) > seenA
 export const markSeen = () => localStorage.setItem(SEEN, String(Date.now()));
 
 /** Two letters per source, so a tile names its source without a line of text. */
-export const SOURCE_MARK: Record<string, string> = { portwatch: "PW", github: "GH", gta6mods: "IO", gta6modsfr: "FR", gtahub: "GT", aviary: "AV", libertycity: "LC", vicemods: "VM", link: "LN", file: "PC" };
+export const SOURCE_MARK: Record<string, string> = { portwatch: "PW", github: "GH", gta6mods: "IO", gta6modsfr: "FR", gtahub: "GT", aviary: "AV", libertycity: "LC", vicemods: "VM", vreone: "VR", link: "LN", file: "PC" };
 export function SourceMark({ id }: { id: string }) {
   const name = t(SOURCES[id] ?? id);
   return (

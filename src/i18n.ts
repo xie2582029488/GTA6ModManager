@@ -46,8 +46,12 @@ export const translated = (url: string) => {
 
 const fill = (s: string, vars?: Vars) => (vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : s);
 
+/** The name this fork goes by. Texts from Palm's dictionaries that still say "Palm" are shown with it. */
+const BRAND = "GTA6 模组管理器";
+const brand = (s: string) => (s.includes("Palm") ? s.replace(/Palm's/g, `${BRAND} 的`).replace(/Palm/g, BRAND) : s);
+
 /** Interface text, with {placeholders}. A missing Chinese entry falls back to the English key. */
-export const t = (key: string, vars?: Vars) => fill(lang === "en" ? key : (dicts[lang][key] ?? key), vars);
+export const t = (key: string, vars?: Vars) => brand(fill(lang === "en" ? key : (dicts[lang][key] ?? key), vars));
 
 /** One text for one, another for any other number; German and Chinese count the same way. */
 export const tn = (n: number, one: string, many: string, vars?: Vars) => t(n === 1 ? one : many, { n, ...vars });
@@ -57,13 +61,13 @@ export const en = (s: string) => s;
 
 /** Text made by the app's core, such as errors and check results: a whole entry first, then a pattern. */
 export const tr = (text: string | null | undefined) => {
-  if (!text || lang === "en") return text ?? "";
+  if (!text || lang === "en") return brand(text ?? "");
   const table = dicts[lang];
   const hit = table[text];
-  if (hit) return hit;
+  if (hit) return brand(hit);
   for (const [re, to] of rules[lang]) {
     const m = re.exec(text);
-    if (m) return to.replace(/\$(\d)/g, (_: string, i: string) => m[Number(i)] ?? "");
+    if (m) return brand(to.replace(/\$(\d)/g, (_: string, i: string) => m[Number(i)] ?? ""));
   }
-  return text;
+  return brand(text);
 };

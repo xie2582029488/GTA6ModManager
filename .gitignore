@@ -15,3 +15,7 @@ signed.json
 # Problem reports fetched with scripts/reports.mjs, and wrangler's own files
 .reports/
 .wrangler/
+
+# Built program and its backups
+*.exe
+*.exe.old*

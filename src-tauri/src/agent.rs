@@ -3,7 +3,7 @@
 //! tool and prints its answer. Both use the table below, and every change goes through the
 //! same checks, Defender scan, journal and backups as the buttons in the window.
 //!
-//! Only protocol messages go to stdout; anything else goes to stderr or Palm's log.
+//! Only protocol messages go to stdout; anything else goes to stderr or GTA6 Mod Manager's log.
 
 use std::{
     io::{BufRead, Write},
@@ -23,10 +23,10 @@ use crate::{
 };
 
 /// Said to every tool call until the user lets agents connect.
-const CLOSED: &str = "AI agents may not connect to Palm right now. The user can allow it in Palm: Settings, AI agents, \"Let AI agents connect\".";
+const CLOSED: &str = "AI agents may not connect to GTA6 Mod Manager right now. The user can allow it in GTA6 Mod Manager: Settings, AI agents, \"Let AI agents connect\".";
 
 /// Said when a change tool is called while the user has not allowed it.
-const OFF: &str = "AI agents may not change mods right now. The user can allow it in Palm: Settings, AI agents, \"AI agents may change mods\". Reading works without it.";
+const OFF: &str = "AI agents may not change mods right now. The user can allow it in GTA6 Mod Manager: Settings, AI agents, \"AI agents may change mods\". Reading works without it.";
 
 /// Protocol versions this server speaks, newest first.
 const VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -47,10 +47,10 @@ const NONE: &str = r#"{"type":"object","properties":{}}"#;
 const UID: &str = r#"{"type":"object","properties":{"uid":{"type":"string","description":"The mod's uid, from search_mods or installed_mods"}},"required":["uid"]}"#;
 
 const TOOLS: &[Tool] = &[
-    Tool { name: "status", about: "Palm's version, the runner (such as Shadder) with its version and folders, the game build, whether the game is running, and whether agents may change mods.", args: NONE, change: false, run: |s, _| Box::pin(async move { Ok(app::status_now(s)) }) },
+    Tool { name: "status", about: "GTA6 Mod Manager's version, the runner (such as Shadder) with its version and folders, the game build, whether the game is running, and whether agents may change mods.", args: NONE, change: false, run: |s, _| Box::pin(async move { Ok(app::status_now(s)) }) },
     Tool {
         name: "search_mods",
-        about: "Search the GTA VI mods Palm lists in Discover, by words in the name, summary, author or category.",
+        about: "Search the GTA VI mods GTA6 Mod Manager lists in Discover, by words in the name, summary, author or category.",
         args: r#"{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":50,"default":10}},"required":["query"]}"#,
         change: false,
         run: |s, a| Box::pin(search(s, a)),
@@ -58,7 +58,7 @@ const TOOLS: &[Tool] = &[
     Tool { name: "mod_details", about: "One mod: its listing, recent versions with their files, and its description.", args: UID, change: false, run: |s, a| Box::pin(details(s, a)) },
     Tool {
         name: "check_mod",
-        about: "The compatibility check Palm shows on a mod's page before it is downloaded: tester results, the game version, what it needs, known conflicts.",
+        about: "The compatibility check GTA6 Mod Manager shows on a mod's page before it is downloaded: tester results, the game version, what it needs, known conflicts.",
         args: UID,
         change: false,
         run: |s, a| Box::pin(async move { Ok(report(&s.precheck(&known(s, &arg(&a, "uid")?).await?.uid)?)) }),
@@ -73,14 +73,14 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "files_by_hand",
-        about: "Loadable files in the runner's folders that Palm does not manage, each with the mod Palm recognised it as by file name and checksum: exact means it matches a release, otherwise it was changed or self-built. stated is the version the file itself names.",
+        about: "Loadable files in the runner's folders that GTA6 Mod Manager does not manage, each with the mod GTA6 Mod Manager recognised it as by file name and checksum: exact means it matches a release, otherwise it was changed or self-built. stated is the version the file itself names.",
         args: NONE,
         change: false,
         run: |s, _| Box::pin(async move { Ok(json!(app::mod_files_now(s)?.into_iter().filter(|l| l.owner.is_none()).collect::<Vec<_>>())) }),
     },
     Tool {
         name: "folder_check",
-        about: "Palm's standing check of the runner's folders: a file that loads twice (mods and plugins), and one that lies where nothing loads it (plugins or scripts without VISE). Each finding names the fix Palm offers.",
+        about: "GTA6 Mod Manager's standing check of the runner's folders: a file that loads twice (mods and plugins), and one that lies where nothing loads it (plugins or scripts without VISE). Each finding names the fix GTA6 Mod Manager offers.",
         args: NONE,
         change: false,
         run: |s, _| Box::pin(async move { Ok(json!(app::place_check_now(s)?)) }),
@@ -88,7 +88,7 @@ const TOOLS: &[Tool] = &[
     Tool { name: "check_updates", about: "Newer versions of the installed mods. Asks each mod's source, so call it rarely.", args: NONE, change: false, run: |s, _| Box::pin(updates(s)) },
     Tool {
         name: "problems",
-        about: "The last install problems (errors and check findings), the end of Palm's log and its diagnostics text, for working out why something failed.",
+        about: "The last install problems (errors and check findings), the end of GTA6 Mod Manager's log and its diagnostics text, for working out why something failed.",
         args: NONE,
         change: false,
         run: |s, _| Box::pin(async move {
@@ -97,7 +97,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "install_mod",
-        about: "Install a mod into the current runner, with the same checks, virus scan, backups and undo as Palm's Install button. Give uid to download it, file for a mod file on this PC, or both when the user downloaded a listed mod by hand. Refuses while the game runs and never installs past a conflict.",
+        about: "Install a mod into the current runner, with the same checks, virus scan, backups and undo as GTA6 Mod Manager's Install button. Give uid to download it, file for a mod file on this PC, or both when the user downloaded a listed mod by hand. Refuses while the game runs and never installs past a conflict.",
         args: r#"{"type":"object","properties":{"uid":{"type":"string"},"version":{"type":"string","description":"A release tag from mod_details; the newest when left out"},"release_file":{"type":"string","description":"Which file of that version to install, by its name in mod_details; only together with version"},"file":{"type":"string","description":"Full path of a mod file (zip, rar, 7z, asi, dll, luau, rpf) on this PC"},"accept_warnings":{"type":"boolean","default":false,"description":"Only after the user has read the warnings and still wants the mod"},"add_to_installed":{"type":"boolean","default":false,"description":"The file is only a fix: put it on top of the installed mod and keep that mod's other files. Ask the user first"}}}"#,
         change: true,
         run: |s, a| Box::pin(install(s, a)),
@@ -119,7 +119,7 @@ const TOOLS: &[Tool] = &[
     },
 ];
 
-/// Runs when Palm was started with `--mcp` or `--json`; returns the exit code. `None`: start the window.
+/// Runs when GTA6 Mod Manager was started with `--mcp` or `--json`; returns the exit code. `None`: start the window.
 pub fn main(identifier: &str) -> Option<i32> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = args.first().filter(|a| *a == "--mcp" || *a == "--json")?.clone();
@@ -130,7 +130,7 @@ pub fn main(identifier: &str) -> Option<i32> {
     let s = match opened {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("Palm could not start: {e:#}");
+            eprintln!("GTA6 Mod Manager could not start: {e:#}");
             return Some(2);
         }
     };
@@ -217,8 +217,8 @@ async fn answer(s: &App, msg: &Value) -> Option<Value> {
             Ok(json!({
                 "protocolVersion": VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]),
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "palm", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "Palm manages GTA VI mods for PC runners such as Shadder. The user turns the connection on in Palm's Settings, AI agents, and allows changing mods there separately. Palm never installs past a conflict or a mod that unlocks paid content. When a site only lets people download, ask the user to download the file and pass it to install_mod.",
+                "serverInfo": { "name": "gta6modmanager", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": "GTA6 Mod Manager manages GTA VI mods for PC runners such as Shadder. The user turns the connection on in GTA6 Mod Manager's Settings, AI agents, and allows changing mods there separately. GTA6 Mod Manager never installs past a conflict or a mod that unlocks paid content. When a site only lets people download, ask the user to download the file and pass it to install_mod.",
             }))
         }
         "ping" => Ok(json!({})),
@@ -252,7 +252,7 @@ fn describe(t: &Tool) -> Value {
 
 /// Run a tool by name. Settings are read again first: the user may have changed them in the window.
 pub async fn call(s: &App, name: &str, args: Value) -> Result<Value> {
-    let tool = TOOLS.iter().find(|t| t.name == name).with_context(|| format!("Palm has no tool named {name}"))?;
+    let tool = TOOLS.iter().find(|t| t.name == name).with_context(|| format!("GTA6 Mod Manager has no tool named {name}"))?;
     s.reread();
     if !s.settings_now().agents_on {
         bail!(CLOSED);
@@ -289,7 +289,7 @@ async fn known(s: &App, uid: &str) -> Result<ModInfo> {
         return Ok(m);
     }
     app::catalogue_now(s, false).await;
-    s.find(uid).with_context(|| format!("Palm does not list {uid}. Use search_mods to find its uid."))
+    s.find(uid).with_context(|| format!("GTA6 Mod Manager does not list {uid}. Use search_mods to find its uid."))
 }
 
 fn brief(m: &ModInfo) -> Value {
@@ -424,7 +424,7 @@ async fn install(s: &App, a: Value) -> Result<Value> {
             let Some(id) = started.id else {
                 return Ok(json!({
                     "installed": false, "page": m.page, "why": started.manual,
-                    "next": "Palm cannot download this one. Ask the user to download it from the page, then call install_mod again with uid and file set to the downloaded file.",
+                    "next": "GTA6 Mod Manager cannot download this one. Ask the user to download it from the page, then call install_mod again with uid and file set to the downloaded file.",
                 }));
             };
             arrived(s, &id).await?;
@@ -442,7 +442,7 @@ async fn install(s: &App, a: Value) -> Result<Value> {
         if let Some(b) = review.report.findings.iter().find(|f| f.level == Level::Block) {
             return Ok(json!({
                 "installed": false, "refused": format!("{}. {}", b.title, b.detail), "check": report(&review.report),
-                "next": "Palm does not install past a conflict. Tell the user what the check found. A choice of version or replacing game files can be settled in Palm's window.",
+                "next": "GTA6 Mod Manager does not install past a conflict. Tell the user what the check found. A choice of version or replacing game files can be settled in GTA6 Mod Manager's window.",
             }));
         }
         if !accept && review.report.findings.iter().any(|f| f.level == Level::Warn) {
@@ -455,7 +455,7 @@ async fn install(s: &App, a: Value) -> Result<Value> {
         Ok(json!({
             "installed": true, "uid": rec.info.uid, "name": rec.info.name, "version": rec.version, "files": rec.files.len(),
             "programsLeftOut": review.ask.iter().map(|p| &p.file).collect::<Vec<_>>(),
-            "undo": "Palm backed up every file it replaced. Uninstall puts them back; Settings, Backups can undo this change.",
+            "undo": "GTA6 Mod Manager backed up every file it replaced. Uninstall puts them back; Settings, Backups can undo this change.",
         }))
     })();
     s.drop_stage(&review.token);
@@ -470,7 +470,7 @@ async fn arrived(s: &App, id: &str) -> Result<()> {
         match i.state {
             State::Done => return Ok(()),
             State::Failed => bail!(i.error.unwrap_or_else(|| "The download failed".into())),
-            _ if start.elapsed() > Duration::from_secs(20 * 60) => bail!("The download took longer than 20 minutes, so Palm stopped waiting"),
+            _ if start.elapsed() > Duration::from_secs(20 * 60) => bail!("The download took longer than 20 minutes, so GTA6 Mod Manager stopped waiting"),
             _ => tokio::time::sleep(Duration::from_millis(250)).await,
         }
     }
@@ -479,7 +479,7 @@ async fn arrived(s: &App, id: &str) -> Result<()> {
 async fn update(s: &App, mut a: Value) -> Result<Value> {
     let rec = record(s, &arg(&a, "uid")?)?;
     let Some(u) = app::newer_for(s, &rec, false).await? else {
-        return Ok(json!({ "updated": false, "why": format!("{} {} is the newest version Palm knows of", rec.info.name, rec.version.unwrap_or_default()) }));
+        return Ok(json!({ "updated": false, "why": format!("{} {} is the newest version GTA6 Mod Manager knows of", rec.info.name, rec.version.unwrap_or_default()) }));
     };
     a["uid"] = rec.info.uid.into();
     a["version"] = u.tag.clone().into();

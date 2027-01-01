@@ -1,8 +1,10 @@
 [package]
 name = "palm"
-version = "1.1.10"
+version = "0.1.0"
 edition = "2024"
-description = "Mod manager for GTA VI on PC runners"
+authors = ["孤独的狼"]
+license = "MIT"
+description = "GTA6 模组管理器: a GTA VI mod manager for PC runners, based on the open-source project Palm"
 
 [lib]
 name = "palm_lib"

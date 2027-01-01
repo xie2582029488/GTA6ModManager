@@ -10,6 +10,7 @@ mod github;
 pub mod gta6mods;
 pub mod gta6modsfr;
 pub mod gtahub;
+pub mod jsonlist;
 mod portwatch;
 pub mod said;
 mod twins;
@@ -118,7 +119,17 @@ pub async fn home(net: &Net, m: &ModInfo) -> Result<Option<String>> {
 }
 
 pub fn all() -> Vec<Box<dyn Source>> {
-    vec![Box::new(portwatch::PortWatch), Box::new(github::GitHub), Box::new(gta6mods::Gta6Mods), Box::new(gtahub::GtaHub), Box::new(aviary::Aviary), Box::new(gta6modsfr::Gta6ModsFr), Box::new(boards::LibertyCity), Box::new(boards::ViceMods)]
+    vec![
+        Box::new(portwatch::PortWatch),
+        Box::new(github::GitHub),
+        Box::new(gta6mods::Gta6Mods),
+        Box::new(gtahub::GtaHub),
+        Box::new(aviary::Aviary),
+        Box::new(gta6modsfr::Gta6ModsFr),
+        Box::new(boards::LibertyCity),
+        Box::new(boards::ViceMods),
+        Box::new(jsonlist::Vreone),
+    ]
 }
 
 /// Save editors and converters.
@@ -155,7 +166,7 @@ pub fn tool(m: &ModInfo) -> Option<&'static str> {
 
 /// A site with GTA VI mod pages of its own. GitHub search finds any repository, and a pasted link anything.
 pub fn is_mod_site(id: &str) -> bool {
-    ["portwatch", "gta6mods", "gta6modsfr", aviary::ID, boards::LIBERTY, boards::VICE].contains(&id)
+    ["portwatch", "gta6mods", "gta6modsfr", aviary::ID, boards::LIBERTY, boards::VICE, jsonlist::VREONE].contains(&id) || id.starts_with(jsonlist::CUSTOM)
 }
 
 /// Whether `page` is where the site lists the mod with this uid. For sites whose uids are not a repository.
@@ -174,16 +185,18 @@ pub fn is_page_of(uid: &str, page: &str) -> bool {
 
 /// Lists its mods without a repository; only a person may download the files there.
 pub fn by_hand(id: &str) -> bool {
-    [gta6mods::ID, gta6modsfr::ID, boards::LIBERTY, boards::VICE].contains(&id)
+    [gta6mods::ID, gta6modsfr::ID, boards::LIBERTY, boards::VICE, jsonlist::VREONE].contains(&id) || id.starts_with(jsonlist::CUSTOM)
 }
 
 /// What the page of a mod without a repository says, for the sites whose description is there.
 pub async fn page(net: &Net, m: &ModInfo, fresh: bool) -> Option<Result<gta6modsfr::Page>> {
     match m.source.as_str() {
         _ if !m.repo.is_empty() => None,
+        gta6mods::ID => Some(gta6mods::page(net, m, fresh).await),
         gta6modsfr::ID => Some(gta6modsfr::page(net, m, fresh).await),
         boards::LIBERTY | boards::VICE => Some(boards::page(net, m, fresh).await),
         aviary::ID => Some(aviary::page(net, m, fresh).await),
+        id if id == jsonlist::VREONE || id.starts_with(jsonlist::CUSTOM) => Some(jsonlist::page(net, m, fresh).await),
         _ => None,
     }
 }

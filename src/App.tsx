@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Boxes, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, Lightbulb, ScrollText, Layers, Minus, Play, Search, Settings as Gear, Square, TriangleAlert, X } from "lucide-react";
+import { Boxes, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, Lightbulb, ScrollText, Layers, Minus, Package as PackageIcon, Play, Search, Settings as Gear, Square, TriangleAlert, X } from "lucide-react";
 import { api, MOD_FILES, pickLauncher, unread, versionText, type Boot, type Catalogue, type Chat, type Draft, type Installed, type Item, type Mail, type Stars, type Updates, type Word, VICEHOOK, VISE } from "./api";
 import { again, useInstaller, type Failed } from "./install";
 import { usePacks } from "./packs";
@@ -16,6 +16,7 @@ import { Home } from "./pages/Home";
 import { Discover } from "./pages/Discover";
 import { Details } from "./pages/Details";
 import { Library } from "./pages/Library";
+import { Packages } from "./pages/Packages";
 import { Modpacks } from "./pages/Modpacks";
 import { Downloads } from "./pages/Downloads";
 import { SettingsPage } from "./pages/Settings";
@@ -55,6 +56,7 @@ const NAV: [Page, string, typeof House][] = [
   ["home", en("Home"), House],
   ["discover", en("Discover"), Compass],
   ["modpacks", en("Modpacks"), Boxes],
+  ["packages", en("Packages"), PackageIcon],
   ["downloads", en("Downloads"), Download],
   ["runners", en("Runners"), Cpu],
   ["settings", en("Settings"), Gear],
@@ -67,6 +69,7 @@ const RAIL: [Page, string, typeof House][] = [
   ["discover", en("Discover"), Compass],
   ["modpacks", en("Modpacks"), Boxes],
   ["installed", en("Your mods"), Layers],
+  ["packages", en("Packages"), PackageIcon],
   ["downloads", en("Downloads"), Download],
   ["runners", en("Runners"), Cpu],
 ];
@@ -76,7 +79,8 @@ function Titlebar({ active }: { active: number }) {
   return (
     <div className="titlebar" data-tauri-drag-region>
       <span data-tauri-drag-region>
-        Palm
+        <img className="tb-logo" src={logo} alt="" width={20} height={20} data-tauri-drag-region />
+        GTA6 模组管理器
         {active > 0 && (
           <small data-tauri-drag-region title={t("People who have Palm open right now")}>
             {tn(active, "1 active now", "{n} active now")}
@@ -754,7 +758,7 @@ export function App() {
               }}
             >
               <img src={logo} alt="" width={34} height={34} />
-              {wide && <b>Palm</b>}
+              {wide && <b>{t("Mod manager")}</b>}
             </button>
             {RAIL.map(([id, name, Icon]) => {
               const n = count[id];
@@ -823,7 +827,7 @@ export function App() {
               {wide && <span>{t("Settings")}</span>}
             </button>
             {status}
-            {wide && <small className="ver">Palm {versionText(boot)}</small>}
+            {wide && <small className="ver">GTA6 模组管理器 {versionText(boot)}</small>}
           </nav>
           <main ref={main} key={mod ?? page}>
             {mod ? (
@@ -836,6 +840,8 @@ export function App() {
               <Modpacks />
             ) : page === "installed" ? (
               <Library />
+            ) : page === "packages" ? (
+              <Packages />
             ) : page === "downloads" ? (
               <Downloads />
             ) : page === "runners" ? (

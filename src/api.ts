@@ -126,6 +126,8 @@ export type Settings = {
   allowedPrograms: { uid: string; name: string; /** The mod may come, its program stays out. */ without?: boolean }[];
   /** The Windows key code that shows it, with its modifiers as in `keyCode`. */
   keysInGameKey: number;
+  /** Sources the user added by address: JSON lists shaped like Vre+'s. `id` is filled in by the app. */
+  customSources: { id: string; name: string; url: string }[];
 };
 /** A runner set up in Palm. The current one comes first. */
 export type RunnerTarget = {
@@ -219,6 +221,8 @@ export type Boot = {
   gameBuild: string | null;
   gameError: string | null;
   sources: SourceInfo[];
+  /** Sources the user added in the settings, shown beside the built-in ones. */
+  customSources: SourceInfo[];
   notice: string | null;
   targets: RunnerTarget[];
   showNotes: boolean;
@@ -236,6 +240,10 @@ export type SourceState = { id: string; count: number; fetchedAt: number | null;
 export type Catalogue = { mods: Listed[]; sources: SourceState[] };
 export type Asset = { name: string; url: string; size: number; sha256: string | null; unusable: string | null; recommended: boolean };
 export type Release = { tag: string; notes: string; at: string | null; prerelease: boolean; assets: Asset[] };
+/** Text translated on the spot by one of the live translators; `engine` names which one answered. */
+export type Translation = { text: string; engine: string };
+/** An AI client whose MCP settings this program can write into with one click. */
+export type McpClient = { id: string; name: string; path: string; installed: boolean; exists: boolean; connected: boolean };
 export type Item = {
   id: string;
   info: ModInfo;
@@ -409,7 +417,30 @@ export type Assessed = Omit<PackProgram, "left_out"> & { sha256: string; class: 
 /** What a mod's download holds. "later": only known once downloaded. "hand": the user downloads it on its site. */
 export type Scan = { state: "clean" | "programs" | "later" | "hand" | "gone" | "failed"; why: string | null; version: string | null; size: number; sha256: string | null; programs: PackProgram[]; odd: { file: string; why: string; /** Palm does not install it. */ left_out: boolean }[]; allowed: boolean };
 
+/** A local installer package: a mod folder with its own PowerShell installer (see src-tauri/src/pkg.rs). */
+export type PackageInfo = {
+  id: string;
+  dir: string;
+  name: string;
+  version: string;
+  runner: string;
+  game: string;
+  installScript: string;
+  uninstallScript: string;
+  statusScript: string;
+  installSha256: string;
+  installed: boolean;
+  installedAt: number | null;
+  /** The value of the Tequila environment key right now, if any. */
+  env: string | null;
+};
+export type PkgRun = { ok: boolean; code: number; output: string };
+
 export const api = {
+  pkgList: () => invoke<PackageInfo[]>("pkg_list"),
+  pkgAddRoot: (path: string) => invoke<PackageInfo[]>("pkg_add_root", { path }),
+  pkgRemoveRoot: (path: string) => invoke<PackageInfo[]>("pkg_remove_root", { path }),
+  pkgRun: (dir: string, action: "install" | "uninstall" | "status") => invoke<PkgRun>("pkg_run", { dir, action }),
   packsList: (q: string, runner: string, intensity: string, sort: string, page: number) => invoke<{ packs: Pack[]; more: boolean; total: number }>("packs_list", { q, runner, intensity, sort, page }),
   stars: () => invoke<Stars>("stars"),
   starsMine: () => invoke<Stars>("stars_mine"),
@@ -437,6 +468,10 @@ export const api = {
   addTarget: (exe: string, test?: boolean) => invoke<Boot>("add_target", { exe, test: test ?? null }),
   setRunnerTest: (exe: string, test: boolean) => invoke<Boot>("set_runner_test", { exe, test }),
   palmNotes: (fresh = false) => invoke<Release[]>("palm_notes", { fresh }),
+  /** AI clients on this PC that one-click MCP connect can write into. */
+  mcpClients: () => invoke<McpClient[]>("mcp_clients"),
+  mcpConnect: (id: string) => invoke<McpClient>("mcp_connect", { id }),
+  mcpDisconnect: (id: string) => invoke<McpClient>("mcp_disconnect", { id }),
   notesSeen: () => invoke<void>("notes_seen"),
   warningsSeen: () => invoke<void>("warnings_seen"),
   vodkaSeen: () => invoke<void>("vodka_seen"),
@@ -458,6 +493,10 @@ export const api = {
   catalogue: (fresh: boolean) => invoke<Catalogue>("catalogue", { fresh }),
   releases: (uid: string, fresh = false) => invoke<Release[]>("releases", { uid, fresh }),
   readme: (uid: string) => invoke<string>("readme", { uid }),
+  /** Live translation of a mod's description, release notes or check lines into Chinese. */
+  translateText: (content: string) => invoke<Translation>("translate_text", { content }),
+  /** Many short texts at once; null for one no translator would take. */
+  translateMany: (texts: string[]) => invoke<(Translation | null)[]>("translate_many", { texts }),
   pictures: (uid: string) => invoke<string[]>("pictures", { uid }),
   precheck: (uid: string) => invoke<Report>("precheck", { uid }),
   addLink: (link: string) => invoke<Listed>("add_link", { link }),
@@ -597,9 +636,10 @@ export const pickMod = () =>
     filters: [{ name: "Mods", extensions: MOD_FILES }],
   }) as Promise<string | null>;
 
-/** Pictures load through the app, which caches them and checks they are pictures. Lists take a copy of the given width. */
-export const thumb = (url: string, width?: number) =>
-  `http://thumb.localhost/?${width ? `s${width}` : "u"}=` + [...new TextEncoder().encode(url)].map((b) => b.toString(16).padStart(2, "0")).join("");
+/** Pictures load through the app, which caches them and checks they are pictures. Lists take a copy of the given width.
+ * `retry` only makes the address different for a second try: the app leaves the extra part out. */
+export const thumb = (url: string, width?: number, retry = 0) =>
+  `http://thumb.localhost/?${width ? `s${width}` : "u"}=` + [...new TextEncoder().encode(url)].map((b) => b.toString(16).padStart(2, "0")).join("") + (retry ? `&r=${retry}` : "");
 
 export const size = (n: number) =>
   n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`;
@@ -640,7 +680,7 @@ export const CATEGORIES: Record<string, string> = {
   other: en("Other"),
   unsorted: en("Other"),
 };
-export const SOURCES: Record<string, string> = { portwatch: "PortWatch", github: "GitHub", gta6mods: "GTA6-Mods.io", gta6modsfr: "GTA6-Mods.fr", gtahub: "GTAHub", aviary: "aVIary", libertycity: "LibertyCity", vicemods: "ViceMods", link: en("Your link"), file: en("From your PC") };
+export const SOURCES: Record<string, string> = { portwatch: "PortWatch", github: "GitHub", gta6mods: "GTA6-Mods.io", gta6modsfr: "GTA6-Mods.fr", gtahub: "GTAHub", aviary: "aVIary", libertycity: "LibertyCity", vicemods: "ViceMods", vreone: "Vre+", link: en("Your link"), file: en("From your PC") };
 export const VISE = "github:letilav0/vise";
 export const VICEHOOK = "github:0x000null/vicehook";
 /** "0.7.6 · 428925b": the commit tells a self-built copy from an official one. */

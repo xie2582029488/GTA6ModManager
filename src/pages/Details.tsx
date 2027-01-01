@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Copy, ExternalLink, Images, Langu
 import { ago, api, day, size, SOURCES, thumb, type ModInfo, type Release, type Report } from "../api";
 import { byFeatured } from "./Discover";
 import { ModUse } from "./Keys";
+import { useLiveText } from "../live";
 import { said } from "../modtext";
 import { t, tr, translated } from "../i18n";
 import { Art, Button, Category, Empty, Fav, StarIt, Findings, Get, Link, Lists, ModCard, Modal, Tabs, useStore, verdictLook, verdictText, RunList } from "../ui";
@@ -47,6 +48,34 @@ export function Text({ body, mod }: { body: string; mod: ModInfo }) {
         {body}
       </Markdown>
     </div>
+  );
+}
+
+/** Text an author or a changelog wrote: translated live into Chinese when a translator answers, and
+ *  in the author's own words while that is on its way or when none could do it. */
+function LiveText({ body, mod }: { body: string; mod: ModInfo }) {
+  const live = useLiveText(body);
+  const [orig, setOrig] = useState(false);
+  useEffect(() => setOrig(false), [body]);
+  const on = live.state === "busy" || live.state === "done" || live.state === "failed";
+  return (
+    <>
+      {on && (
+        <div className="row live-row">
+          {live.state === "busy" && <small className="soft">{t("Translating…")}</small>}
+          {live.state === "done" && (
+            <>
+              <small className="soft">{t("Translated live by {engine}", { engine: live.engine || "—" })}</small>
+              <Button kind="quiet" icon={<Languages size={15} />} onClick={() => setOrig(!orig)}>
+                {orig ? t("Show translation") : t("Show original")}
+              </Button>
+            </>
+          )}
+          {live.state === "failed" && <small className="soft">{t("Live translation is not available right now. Showing the original.")}</small>}
+        </div>
+      )}
+      <Text body={live.state === "done" && !orig ? live.shown : body} mod={mod} />
+    </>
   );
 }
 
@@ -133,11 +162,11 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
   const words = listed?.runners ?? here?.runners;
   const repo = mod?.repo;
   /** Its page lists versions, but only a person may download there. */
-  const byHand = !repo && ["gta6mods", "gta6modsfr", "libertycity", "vicemods"].includes(mod?.source ?? "");
+  const byHand = !repo && (["gta6mods", "gta6modsfr", "libertycity", "vicemods", "vreone"].includes(mod?.source ?? "") || (mod?.source ?? "").startsWith("custom-"));
   /** aVIary names the files itself when a repository holds several mods. */
   const listsFiles = !repo && mod?.source === "aviary";
   /** Its description is read from its page, like a README. */
-  const told = !!repo || listsFiles || (byHand && mod?.source !== "gta6mods");
+  const told = !!repo || listsFiles || byHand;
   const [rels, setRels] = useState<Release[] | null>(null);
   const [relError, setRelError] = useState("");
   const [tag, setTag] = useState("");
@@ -319,7 +348,7 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
                 {rel.notes && (
                   <>
                     <h2>{t("What changed")}</h2>
-                    <Text body={rel.notes} mod={mod} />
+                    <LiveText body={rel.notes} mod={mod} />
                   </>
                 )}
               </>
@@ -361,7 +390,7 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
           ) : about === null && told ? (
             <p className="soft">{t("Loading the description.")}</p>
           ) : about ? (
-            <Text body={about} mod={mod} />
+            <LiveText body={about} mod={mod} />
           ) : (
             <p className="soft">{told ? t("The author has not written a description.") : t("The full description is on the mod's page.")}</p>
           )}

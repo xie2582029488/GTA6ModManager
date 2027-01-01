@@ -1,0 +1,612 @@
+//! Live machine translation of what mod authors write, with several free web translators tried
+//! one after another until one answers: Bing first, then Caiyun, Youdao and MyMemory.
+//!
+//! Text is cut into pieces small enough for the translators, and the pieces a translator would
+//! spoil — code blocks, inline code, links, HTML tags — are hidden behind plain tokens and put
+//! back afterwards. Results are kept in memory and in `translations.kept`, so a page read twice
+//! is not sent twice.
+
+use std::{
+    collections::HashMap,
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use anyhow::{Context, Result, bail, ensure};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::net::{Net, unix};
+
+/// A browser's name: the translators refuse a program's own.
+const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+/// How many characters one piece sent to a translator may hold.
+const PIECE: usize = 1200;
+/// The translators, in the order they are tried.
+const ENGINES: usize = 4;
+const NAMES: [&str; ENGINES] = ["Bing", "Caiyun", "Youdao", "MyMemory"];
+/// How long a Bing page's token is used before a fresh one is fetched.
+const SESSION_FOR: u64 = 40 * 60;
+/// Where finished translations are kept on disk (beside the other caches).
+const STORE: &str = "translations";
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Translation {
+    pub text: String,
+    pub engine: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Saved {
+    engine: String,
+    text: String,
+}
+
+/// Translations already made, by `sha256(to, text)`. `None` until the first use.
+static CACHE: LazyLock<Mutex<Option<HashMap<String, Saved>>>> = LazyLock::new(|| Mutex::new(None));
+static LOADED: AtomicBool = AtomicBool::new(false);
+
+fn load(net: &Net, slot: &mut Option<HashMap<String, Saved>>) {
+    if slot.is_none() && !LOADED.swap(true, Ordering::SeqCst) {
+        let saved: HashMap<String, Saved> = net.recall(STORE);
+        *slot = Some(saved);
+    }
+    if slot.is_none() {
+        *slot = Some(HashMap::new());
+    }
+}
+
+fn key(to: &str, text: &str) -> String {
+    hex::encode(Sha256::digest(format!("{to}\0{text}").as_bytes()))
+}
+
+fn hit(net: &Net, k: &str) -> Option<Translation> {
+    let mut guard = CACHE.lock().unwrap();
+    load(net, &mut guard);
+    guard.as_ref().and_then(|m| m.get(k)).map(|s| Translation { text: s.text.clone(), engine: s.engine.clone() })
+}
+
+fn remember(net: &Net, k: &str, t: &Translation) {
+    let mut guard = CACHE.lock().unwrap();
+    load(net, &mut guard);
+    let Some(map) = guard.as_mut() else { return };
+    map.insert(k.to_string(), Saved { engine: t.engine.clone(), text: t.text.clone() });
+    let _ = net.keep(STORE, &*map);
+}
+
+/// Translate `text` into Chinese, from the cache when it was translated before.
+pub async fn or_translate(net: &Net, text: &str, to: &str) -> Result<Translation> {
+    let k = key(to, text);
+    if let Some(done) = hit(net, &k) {
+        return Ok(done);
+    }
+    let out = translate(&net.client, text, to).await?;
+    remember(net, &k, &out);
+    Ok(out)
+}
+
+/// Short texts, one by one; `None` for one every translator refused.
+pub async fn or_translate_many(net: &Net, texts: &[String], to: &str) -> Vec<Option<Translation>> {
+    let mut out = Vec::with_capacity(texts.len());
+    for t in texts.iter().take(64) {
+        if t.trim().is_empty() {
+            out.push(None);
+            continue;
+        }
+        let k = key(to, t);
+        if let Some(done) = hit(net, &k) {
+            out.push(Some(done));
+            continue;
+        }
+        match translate(&net.client, t, to).await {
+            Ok(res) => {
+                remember(net, &k, &res);
+                out.push(Some(res));
+            }
+            Err(_) => out.push(None),
+        }
+    }
+    out
+}
+
+/// One piece of the text: kept as written, or translated with its hidden tokens put back.
+enum Seg {
+    Keep(String),
+    Tr { raw: String, hidden: Vec<String> },
+}
+
+fn protect(text: &str) -> (String, Vec<String>) {
+    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`\n]+`").unwrap());
+    static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"https?://[^\s)<>\]"']+"#).unwrap());
+    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>\n]+>").unwrap());
+    // Names of the runners, the loaders and the game itself: a translator must leave them as they are.
+    static PROPER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:tequila|vodka(?:\s+continued)?|vicehook|vise|shadder|lmb|suspect|gta\s?(?:vi|6|v)|reshade|luau|lua|scripthook|rockstar(?:\s+games)?)\b").unwrap());
+    let hidden = std::cell::RefCell::new(Vec::<String>::new());
+    let out = CODE.replace_all(text, |m: &regex::Captures| {
+        let mut h = hidden.borrow_mut();
+        h.push(m[0].to_string());
+        format!("xqzk{}vq", h.len() - 1)
+    });
+    let out = URL.replace_all(&out, |m: &regex::Captures| {
+        let mut h = hidden.borrow_mut();
+        h.push(m[0].to_string());
+        format!("xqzk{}vq", h.len() - 1)
+    });
+    let out = TAG.replace_all(&out, |m: &regex::Captures| {
+        let mut h = hidden.borrow_mut();
+        h.push(m[0].to_string());
+        format!("xqzk{}vq", h.len() - 1)
+    });
+    let out = PROPER.replace_all(&out, |m: &regex::Captures| {
+        let mut h = hidden.borrow_mut();
+        h.push(m[0].to_string());
+        format!("xqzk{}vq", h.len() - 1)
+    });
+    (out.into_owned(), hidden.into_inner())
+}
+
+fn restore(text: &str, hidden: &[String]) -> String {
+    static TOK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)xqzk\s*(\d+)\s*vq").unwrap());
+    TOK.replace_all(text, |c: &regex::Captures| {
+        c[1].parse::<usize>().ok().and_then(|n| hidden.get(n).cloned()).unwrap_or_else(|| c[0].to_string())
+    })
+    .into_owned()
+}
+
+fn push_keep(out: &mut Vec<Seg>, s: &str) {
+    if let Some(Seg::Keep(k)) = out.last_mut() {
+        k.push_str(s);
+    } else {
+        out.push(Seg::Keep(s.to_string()));
+    }
+}
+
+fn flush(out: &mut Vec<Seg>, buf: &mut String) {
+    if buf.is_empty() {
+        return;
+    }
+    if buf.chars().filter(|c| c.is_ascii_alphabetic()).count() < 2 {
+        push_keep(out, buf);
+    } else {
+        let (raw, hidden) = protect(buf);
+        out.push(Seg::Tr { raw, hidden });
+    }
+    buf.clear();
+}
+
+/// Is there enough of a language written in Latin, Greek or Cyrillic letters here to translate?
+fn western(line: &str) -> usize {
+    line.chars().filter(|c| c.is_ascii_alphabetic() || ('\u{00C0}'..='\u{024F}').contains(c) || ('\u{0370}'..='\u{04FF}').contains(c)).count()
+}
+
+/// Split a long line into parts no longer than `limit` characters, at spaces or stops when one is near.
+fn hard_split(s: &str, limit: usize) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut n = 0usize;
+    let mut last: Option<(usize, usize)> = None;
+    for ch in s.chars() {
+        cur.push(ch);
+        n += 1;
+        if ch.is_whitespace() || matches!(ch, '.' | '!' | '?' | ';' | ',' | '。' | '！' | '？' | '，' | '；') {
+            last = Some((cur.len(), n));
+        }
+        if n >= limit {
+            match last.filter(|(_, cn)| *cn > limit / 2) {
+                Some((at, cn)) => {
+                    let rest = cur.split_off(at);
+                    parts.push(std::mem::take(&mut cur));
+                    cur = rest;
+                    n -= cn;
+                }
+                None => {
+                    parts.push(std::mem::take(&mut cur));
+                    n = 0;
+                }
+            }
+            last = None;
+        }
+    }
+    if !cur.is_empty() {
+        parts.push(cur);
+    }
+    parts
+}
+
+/// Cut the text into pieces a translator can take: code and non-Latin lines stay as written,
+/// short lines join up to `limit`, long ones break at sentences.
+fn segments(text: &str, limit: usize) -> Vec<Seg> {
+    let mut out: Vec<Seg> = vec![];
+    let mut buf = String::new();
+    let mut in_code = false;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            flush(&mut out, &mut buf);
+            in_code = !in_code;
+            push_keep(&mut out, line);
+            continue;
+        }
+        if in_code {
+            push_keep(&mut out, line);
+            continue;
+        }
+        let cjk = line.chars().filter(|c| ('\u{3400}'..='\u{9FFF}').contains(c) || ('\u{F900}'..='\u{FAFF}').contains(c)).count();
+        // Nothing to translate in blank lines, numbers, tables and lines already in Chinese.
+        if western(line) < 2 || western(line) <= cjk || trimmed.starts_with('|') {
+            flush(&mut out, &mut buf);
+            push_keep(&mut out, line);
+            continue;
+        }
+        if buf.chars().count() + line.chars().count() > limit {
+            flush(&mut out, &mut buf);
+        }
+        if line.chars().count() > limit {
+            for part in hard_split(line, limit) {
+                buf.push_str(&part);
+                flush(&mut out, &mut buf);
+            }
+            continue;
+        }
+        buf.push_str(line);
+    }
+    flush(&mut out, &mut buf);
+    out
+}
+
+/// `application/x-www-form-urlencoded` for one value.
+fn enc(s: &str) -> String {
+    let mut u = reqwest::Url::parse("https://x.invalid/").expect("a valid address");
+    u.query_pairs_mut().append_pair("q", s);
+    u.query().unwrap_or_default().trim_start_matches("q=").to_string()
+}
+
+fn html_unescape(s: &str) -> String {
+    s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bing: the translator page hands out a key and a token, and `ttranslatev3` takes the text.
+
+#[derive(Clone)]
+struct Session {
+    ig: String,
+    key: String,
+    token: String,
+    cookie: String,
+    at: u64,
+}
+
+static BING: LazyLock<Mutex<Option<Session>>> = LazyLock::new(|| Mutex::new(None));
+
+async fn bing_session(client: &reqwest::Client, again: bool) -> Result<Session> {
+    if !again {
+        if let Some(s) = BING.lock().unwrap().as_ref() {
+            if unix().saturating_sub(s.at) < SESSION_FOR {
+                return Ok(s.clone());
+            }
+        }
+    }
+    let resp = client
+        .get("https://cn.bing.com/translator")
+        .header(reqwest::header::USER_AGENT, UA)
+        .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .context("Bing did not answer")?;
+    ensure!(resp.status().is_success(), "Bing answered with error {}", resp.status().as_u16());
+    let cookie: Vec<String> =
+        resp.headers().get_all("set-cookie").iter().filter_map(|v| v.to_str().ok()).filter_map(|c| c.split(';').next()).map(str::trim).filter(|c| !c.is_empty()).map(str::to_string).collect();
+    let html = resp.text().await.context("Bing sent no page")?;
+    let helper = Regex::new(r#"params_AbusePreventionHelper\s*=\s*\[(\d+),"([^"]+)",(\d+)\]"#).unwrap();
+    let ig = Regex::new(r#"IG:"([^"]+)""#).unwrap();
+    let m = helper.captures(&html).context("Bing's page changed: no key")?;
+    let ig = ig.captures(&html).map(|c| c[1].to_string()).context("Bing's page changed: no IG")?;
+    let s = Session { ig, key: m[1].to_string(), token: m[2].to_string(), cookie: cookie.join("; "), at: unix() };
+    *BING.lock().unwrap() = Some(s.clone());
+    Ok(s)
+}
+
+async fn bing(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    ensure!(text.chars().count() <= 4000, "Too long for Bing");
+    let to = if to == "zh" { "zh-Hans" } else { to };
+    let mut wrong = String::new();
+    for attempt in 0..2 {
+        let s = bing_session(client, attempt > 0).await?;
+        let form = format!("fromLang=auto-detect&text={}&to={}&token={}&key={}", enc(text), enc(to), s.token, s.key);
+        let url = format!("https://cn.bing.com/ttranslatev3?isVertical=1&&IG={}&IID=translator.5023", s.ig);
+        let resp = client
+            .post(&url)
+            .header(reqwest::header::USER_AGENT, UA)
+            .header("Accept", "*/*")
+            .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+            .header("Origin", "https://cn.bing.com")
+            .header("Referer", "https://cn.bing.com/translator")
+            .header("Cookie", &s.cookie)
+            .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .timeout(Duration::from_secs(25))
+            .body(form)
+            .send()
+            .await
+            .context("Bing did not answer")?;
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        if status.is_success() {
+            if let Ok(v) = serde_json::from_str::<Value>(&body) {
+                if let Some(t) = v[0]["translations"][0]["text"].as_str().filter(|t| !t.trim().is_empty()) {
+                    return Ok(t.to_string());
+                }
+            }
+        }
+        wrong = format!("Bing answered {status}");
+        *BING.lock().unwrap() = None;
+    }
+    bail!("{wrong}")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Caiyun: the web translator's own endpoint, one small token.
+
+async fn caiyun(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    ensure!(to == "zh", "Caiyun is set up for Chinese only");
+    let body = json!({ "source": [text], "trans_type": "auto2zh", "request_id": format!("palm-{}", unix()), "detect": true });
+    let resp = client
+        .post("https://api.interpreter.caiyunai.com/v1/translator")
+        .header(reqwest::header::USER_AGENT, UA)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .header("x-authorization", "token 3975l6lr5pcbvidl6jl2")
+        .header("Referer", "https://fanyi.caiyunapp.com/")
+        .header("Origin", "https://fanyi.caiyunapp.com")
+        .timeout(Duration::from_secs(25))
+        .body(body.to_string())
+        .send()
+        .await
+        .context("Caiyun did not answer")?;
+    let status = resp.status().as_u16();
+    let v: Value = resp.json().await.context("Caiyun sent no JSON")?;
+    ensure!(status == 200 && v["rc"].as_i64() == Some(0), "Caiyun refused ({}): {}", status, v["message"].as_str().unwrap_or("no word"));
+    let t = v["target"].as_array().and_then(|a| a.first()).and_then(|x| x.as_str()).filter(|t| !t.trim().is_empty()).context("Caiyun sent nothing")?;
+    Ok(t.to_string())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Youdao: the mobile page's form. It joins lines into one, so only single lines are given to it.
+
+async fn youdao(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    ensure!(to == "zh", "Youdao is set up for Chinese only");
+    ensure!(!text.contains('\n'), "Youdao joins lines into one");
+    ensure!(text.chars().count() <= 800, "Too long for Youdao");
+    let form = format!("inputtext={}&type=AUTO", enc(text));
+    let resp = client
+        .post("https://m.youdao.com/translate")
+        .header(reqwest::header::USER_AGENT, UA)
+        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("Referer", "https://m.youdao.com/")
+        .timeout(Duration::from_secs(25))
+        .body(form)
+        .send()
+        .await
+        .context("Youdao did not answer")?;
+    ensure!(resp.status().is_success(), "Youdao answered with error {}", resp.status().as_u16());
+    let html = resp.text().await.context("Youdao sent no page")?;
+    let list = Regex::new(r#"(?s)<ul id="translateResult">(.*?)</ul>"#).unwrap();
+    let item = Regex::new(r#"(?s)<li[^>]*>(.*?)</li>"#).unwrap();
+    let tag = Regex::new(r"<[^>]+>").unwrap();
+    let Some(block) = list.captures(&html) else { bail!("Youdao sent no result") };
+    let items: Vec<String> = item
+        .captures_iter(&block[1])
+        .map(|c| html_unescape(&tag.replace_all(&c[1], " ")).split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if items.is_empty() {
+        bail!("Youdao sent no result");
+    }
+    Ok(items.join("\n"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// MyMemory: a plain GET for one short string at a time; lines stay lines.
+
+async fn mymemory_one(client: &reqwest::Client, text: &str) -> Result<String> {
+    let url = format!("https://api.mymemory.translated.net/get?q={}&langpair=autodetect|zh-CN", enc(text));
+    let resp = client.get(&url).header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(20)).send().await.context("MyMemory did not answer")?;
+    let v: Value = resp.json().await.context("MyMemory sent no JSON")?;
+    let t = v["responseData"]["translatedText"].as_str().unwrap_or_default().trim().to_string();
+    ensure!(v["responseStatus"].as_i64().unwrap_or(0) == 200 && !t.starts_with("MYMEMORY WARNING") && !t.is_empty(), "MyMemory has nothing left to give");
+    Ok(html_unescape(&t))
+}
+
+async fn mymemory(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    ensure!(to == "zh", "MyMemory is set up for Chinese only");
+    let mut out = String::new();
+    let mut calls = 0usize;
+    for line in text.split_inclusive('\n') {
+        let nl = line.ends_with('\n');
+        let core = line.trim_end_matches('\n');
+        if western(core) < 2 {
+            out.push_str(line);
+            continue;
+        }
+        let trimmed = core.trim_start();
+        let lead = &core[..core.len() - trimmed.len()];
+        let body = trimmed.trim_end();
+        let trail = &trimmed[body.len()..];
+        out.push_str(lead);
+        for part in hard_split(body, 440) {
+            if western(&part) < 2 {
+                out.push_str(&part);
+                continue;
+            }
+            calls += 1;
+            ensure!(calls <= 20, "Too many lines for MyMemory");
+            out.push_str(&mymemory_one(client, part.trim()).await?);
+        }
+        out.push_str(trail);
+        if nl {
+            out.push('\n');
+        }
+    }
+    ensure!(calls > 0, "Nothing for MyMemory to translate");
+    Ok(out)
+}
+
+async fn run(engine: usize, client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    match engine {
+        0 => bing(client, text, to).await,
+        1 => caiyun(client, text, to).await,
+        2 => youdao(client, text, to).await,
+        _ => mymemory(client, text, to).await,
+    }
+}
+
+/// Markdown or plain text in, the same shape in Chinese: one translator is kept to as long as it
+/// answers, and the next one takes over when it does not. `engine` names the ones that helped.
+pub async fn translate(client: &reqwest::Client, text: &str, to: &str) -> Result<Translation> {
+    ensure!(to == "zh", "Only Chinese is translated right now");
+    if text.trim().is_empty() {
+        return Ok(Translation { text: text.to_string(), engine: String::new() });
+    }
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut used: Vec<&'static str> = vec![];
+    let mut sticky = 0usize;
+    let mut last: Option<anyhow::Error> = None;
+    let mut any = false;
+    for seg in segments(text, PIECE) {
+        match seg {
+            Seg::Keep(s) => out.push_str(&s),
+            Seg::Tr { raw, hidden } => {
+                any = true;
+                let mut done = false;
+                for step in 0..ENGINES {
+                    let i = (sticky + step) % ENGINES;
+                    match run(i, client, &raw, to).await {
+                        Ok(t) if !t.trim().is_empty() => {
+                            if !used.contains(&NAMES[i]) {
+                                used.push(NAMES[i]);
+                            }
+                            out.push_str(&restore(&t, &hidden));
+                            sticky = i;
+                            done = true;
+                            break;
+                        }
+                        Ok(_) => {}
+                        Err(e) => last = Some(e),
+                    }
+                }
+                if !done {
+                    let why = last.map(|e| format!("{e:#}")).unwrap_or_else(|| "no translator answered".into());
+                    bail!("{why}");
+                }
+            }
+        }
+    }
+    if !any {
+        return Ok(Translation { text: text.to_string(), engine: String::new() });
+    }
+    Ok(Translation { text: out, engine: used.join(" + ") })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hides_code_and_links_and_puts_them_back() {
+        let (raw, hidden) = protect("use `LoadMod(x)` from https://a.b/c `ok` <b>hi</b>");
+        assert!(!raw.contains("https://"));
+        assert!(!raw.contains('`'));
+        let back = restore(&raw.replace("xqzk0vq", "xqzk 0 vq"), &hidden);
+        assert!(back.contains("`LoadMod(x)`") && back.contains("https://a.b/c") && back.contains("<b>hi</b>"));
+        assert_eq!(restore("nothing hidden", &hidden), "nothing hidden");
+    }
+
+    #[test]
+    fn code_lines_and_chinese_lines_stay_as_written() {
+        let text = "# Bank Heist\n\n```lua\nlocal x = LoadMod('a')\n```\n\n这是一段中文说明，不翻译。\nHold F to drill.\n";
+        let segs = segments(text, 1200);
+        let keep: String = segs
+            .iter()
+            .filter_map(|s| match s {
+                Seg::Keep(k) => Some(k.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(keep.contains("local x = LoadMod('a')"), "code kept");
+        assert!(keep.contains("这是一段中文说明"), "Chinese kept");
+        let tr: Vec<&str> = segs
+            .iter()
+            .filter_map(|s| match s {
+                Seg::Tr { raw, .. } => Some(raw.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(tr.iter().any(|t| t.contains("Bank Heist")), "heading translated");
+        assert!(tr.iter().any(|t| t.contains("Hold F to drill.")), "line translated");
+        assert!(!tr.iter().any(|t| t.contains("LoadMod")));
+    }
+
+    #[test]
+    fn long_text_is_cut_into_pieces_that_join_back() {
+        let line = "word ".repeat(400); // 2000 characters on one line
+        let segs = segments(&line, 1200);
+        let mut joined = String::new();
+        let mut pieces = 0;
+        for s in &segs {
+            match s {
+                Seg::Keep(k) => joined.push_str(k),
+                Seg::Tr { raw, .. } => {
+                    pieces += 1;
+                    assert!(raw.chars().count() <= 1200, "piece of {} characters", raw.chars().count());
+                    joined.push_str(raw);
+                }
+            }
+        }
+        assert!(pieces >= 2, "was cut");
+        assert_eq!(joined.trim_end(), line.trim_end());
+    }
+
+    #[test]
+    fn names_of_the_runners_are_left_alone() {
+        let (raw, hidden) = protect("Its author says it works on Tequila with VISE, not on Vodka Continued.");
+        assert!(!raw.contains("Tequila") && !raw.contains("VISE") && !raw.contains("Vodka"));
+        let back = restore(&raw, &hidden);
+        assert!(back.contains("Tequila") && back.contains("VISE") && back.contains("Vodka Continued"));
+    }
+
+    #[test]
+    fn a_missing_token_does_not_break_the_rest() {
+        assert_eq!(restore("见 xqzk7vq 和 xqzk0vq", &["A".into()]), "见 xqzk7vq 和 A");
+        let (raw, hidden) = protect("`only code`");
+        // A translator that drops the token loses the code span, but nothing panics and nothing is left half-swapped.
+        assert_eq!(restore("缺失", &hidden), "缺失");
+        assert!(raw.contains("xqzk0vq"));
+    }
+
+    #[tokio::test]
+    #[ignore = "asks the real translators on the internet"]
+    async fn every_engine_answers_on_its_own() {
+        let client = reqwest::Client::builder().user_agent(UA).build().unwrap();
+        let sample = "Hold F near the vault to start the drill. Press O and P to balance the gauges.";
+        for (i, name) in NAMES.iter().enumerate() {
+            match run(i, &client, sample, "zh").await {
+                Ok(t) => println!("{name}: {t}"),
+                Err(e) => println!("{name} FAILED: {e:#}"),
+            }
+        }
+        let doc = "# Bank Heist\n\nThis mod adds a vault drill minigame.\n\n## Features\n- Press F near the vault `LoadMod()` to start\n- Works on game version 1.0.2.1\n\n```lua\nprint('not translated')\n```\n";
+        let r = translate(&client, doc, "zh").await.unwrap();
+        println!("--- full translate by {} ---\n{}", r.engine, r.text);
+        assert!(r.text.contains("```lua\nprint('not translated')\n```"));
+        assert!(r.text.contains("`LoadMod()`"));
+        assert!(r.text.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count() > 10);
+        let short = translate(&client, "Hold O and P to balance the gauges.", "zh").await.unwrap();
+        println!("--- short by {} ---\n{}", short.engine, short.text);
+    }
+}

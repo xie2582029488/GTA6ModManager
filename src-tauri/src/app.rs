@@ -127,6 +127,33 @@ pub struct Settings {
     pub allow_programs: bool,
     /// Mods the user let through one by one while the others stay blocked.
     pub allowed_programs: Vec<Allowed>,
+    /// A mirror of the modpack server, for a network that cannot reach the built-in address (workers.dev). Empty: the built-in server.
+    pub modpacks_server: String,
+    /// Mod sources the user added by address: JSON lists shaped like Vre+'s.
+    pub custom_sources: Vec<CustomSource>,
+}
+
+/// A source the user added in the settings: a name and the address of a JSON mod list.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CustomSource {
+    /// Made from the address when left empty (see `jsonlist::custom_id`); the prefix of its mods' uids.
+    pub id: String,
+    pub name: String,
+    pub url: String,
+}
+
+/// A custom source as the window sees it: the same fields as a built-in one.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomSourceInfo {
+    pub id: String,
+    pub name: String,
+    pub home: String,
+    pub access: String,
+    pub browsable: bool,
+    pub checked: String,
+    pub optional: bool,
 }
 
 impl Settings {
@@ -211,6 +238,8 @@ impl Default for Settings {
             keys_in_game_key: crate::keylist::KEY,
             allow_programs: false,
             allowed_programs: vec![],
+            modpacks_server: String::new(),
+            custom_sources: vec![],
         }
     }
 }
@@ -266,6 +295,9 @@ pub struct App {
 }
 
 pub(crate) type Res<T> = std::result::Result<T, String>;
+
+/// The name this program goes by.
+pub(crate) const BRAND: &str = "GTA6 模组管理器";
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -381,7 +413,19 @@ impl App {
         ensure!(r.plan.add == Some(true), "There is no installed mod this could be added to.");
         Ok(r)
     }
-    pub(crate) fn save_settings(&self, s: Settings) -> Result<()> {
+    pub(crate) fn save_settings(&self, mut s: Settings) -> Result<()> {
+        // A custom source gets its id from its address; half-filled rows are dropped.
+        for c in &mut s.custom_sources {
+            c.name = c.name.trim().to_string();
+            c.url = c.url.trim().to_string();
+            if c.id.trim().is_empty() && !c.url.is_empty() {
+                c.id = sources::jsonlist::custom_id(&c.url);
+            }
+            if c.name.is_empty() && !c.url.is_empty() {
+                c.name = c.url.split("//").nth(1).unwrap_or(&c.url).split('/').next().unwrap_or("Source").to_string();
+            }
+        }
+        s.custom_sources.retain(|c| !c.id.is_empty() && !c.url.is_empty());
         fsx::write_json(&self.data.join("settings.json"), &s)?;
         *lock(&self.settings) = s;
         Ok(())
@@ -767,6 +811,8 @@ pub struct Boot {
     game_build: Option<String>,
     game_error: Option<String>,
     sources: Vec<SourceInfo>,
+    /// Sources the user added in the settings.
+    custom_sources: Vec<CustomSourceInfo>,
     notice: Option<String>,
     targets: Vec<TargetInfo>,
     /// Palm was updated since the release notes were last shown.
@@ -844,7 +890,7 @@ pub(crate) fn status_now(s: &App) -> serde_json::Value {
         Err(e) => (None, Some(text(e))),
     };
     serde_json::json!({
-        "palm": env!("CARGO_PKG_VERSION"),
+        "app": env!("CARGO_PKG_VERSION"),
         "runner": runner.as_ref().map(|r| serde_json::json!({
             "name": r.name, "version": r.version, "folder": r.dir, "modsFolder": r.native_dir,
             "vise": r.vise.as_ref().map(|v| v.version.clone().unwrap_or_else(|| "unknown version".into())),
@@ -885,6 +931,7 @@ fn boot_now(s: &App) -> Boot {
         game_build: s.game_build(),
         game_error: s.game_dir().is_none().then(|| settings.game_dir.as_deref().and_then(|d| runner::validate_game(d).err()).map(text)).flatten(),
         sources: sources::all().iter().map(|x| x.info()).collect(),
+        custom_sources: settings.custom_sources.iter().map(sources::jsonlist::custom_info).collect(),
         notice: lock(&s.notice).clone(),
         targets: s.targets(),
         show_notes: settings.onboarded && settings.seen_notes != env!("CARGO_PKG_VERSION"),
@@ -1007,7 +1054,7 @@ pub struct Listed {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceState {
-    pub(crate) id: &'static str,
+    pub(crate) id: String,
     count: usize,
     fetched_at: Option<u64>,
     stale: Option<String>,
@@ -1028,7 +1075,18 @@ async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
     let used: Vec<_> = sources::all().into_iter().filter(|x| settings.uses(&x.info())).collect();
     // All at once, so one slow site does not hold up the others. Sorted in below in their fixed order.
     let began = std::time::Instant::now();
-    let read = futures_util::future::join_all(used.iter().map(|src| async move { (src.info().id, src.list(&s.net, fresh).await, began.elapsed().as_secs_f32()) })).await;
+    let read = futures_util::future::join_all(used.iter().map(|src| async move { (src.info().id.to_string(), src.list(&s.net, fresh).await, began.elapsed().as_secs_f32()) })).await;
+    // The sources the user added themselves come after the built-in ones.
+    let own = futures_util::future::join_all(settings.custom_sources.iter().map(|c| async move {
+        let list = if c.url.starts_with("https://") {
+            sources::jsonlist::fetch(&s.net, &c.id, &c.url, fresh).await
+        } else {
+            Err(anyhow::anyhow!("A source needs an https address"))
+        };
+        (c.id.clone(), list, began.elapsed().as_secs_f32())
+    }))
+    .await;
+    let read: Vec<(String, Result<sources::Listing>, f32)> = read.into_iter().chain(own).collect();
     if began.elapsed().as_secs() >= 5 {
         let each: Vec<String> = read.iter().map(|(id, _, t)| format!("{id} {t:.1} s")).collect();
         say(&s.data, &format!("The mod lists took {:.1} s: {}", began.elapsed().as_secs_f32(), each.join(", ")));
@@ -1049,11 +1107,11 @@ async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
                         Some(_) => {}
                     }
                 }
-                states.push(SourceState { id, count: 0, fetched_at: Some(l.fetched_at), stale: l.stale, error: None });
+                states.push(SourceState { id: id.clone(), count: 0, fetched_at: Some(l.fetched_at), stale: l.stale, error: None });
             }
             Err(e) => {
                 say(&s.data, &format!("Source {id}: {e:#}"));
-                states.push(SourceState { id, count: 0, fetched_at: None, stale: None, error: Some(text(e)) });
+                states.push(SourceState { id: id.clone(), count: 0, fetched_at: None, stale: None, error: Some(text(e)) });
             }
         }
     }
@@ -1127,7 +1185,7 @@ fn kept_now(s: &App) -> Option<Catalogue> {
     let settings = s.settings();
     let used: Vec<_> = sources::all().iter().map(|x| x.info()).filter(|x| settings.uses(x)).map(|x| x.id).collect();
     // A source switched off since then may still be in the file, when another one did not answer.
-    mods.retain(|m| !policy::unlisted(m) && (used.iter().any(|id| *id == m.source) || settings.links.iter().any(|l| l.uid == m.uid)));
+    mods.retain(|m| !policy::unlisted(m) && (used.iter().any(|id| m.source == *id) || settings.links.iter().any(|l| l.uid == m.uid)));
     let mut now = lock(&s.catalogue);
     if mods.is_empty() || !now.is_empty() {
         return None;
@@ -1239,6 +1297,50 @@ pub(crate) async fn readme_of(s: &App, m: ModInfo) -> Result<String> {
 #[tauri::command(async)]
 fn precheck(s: Tauri<App>, uid: String) -> Res<Report> {
     s.precheck(&uid).map_err(text)
+}
+
+/// What a mod's description, release notes or check results say, in Chinese, from the live
+/// translators (Bing, Caiyun, Youdao, MyMemory in turn). Kept so the same text is asked once.
+#[tauri::command]
+async fn translate_text(s: Tauri<'_, App>, content: String) -> Res<crate::translate::Translation> {
+    if content.chars().count() > 60_000 {
+        return Err("The text is too long to translate.".into());
+    }
+    crate::translate::or_translate(&s.net, &content, "zh").await.map_err(text)
+}
+
+/// Many short texts (the lines of a check report) in one go; `null` for one nobody would translate.
+#[tauri::command]
+async fn translate_many(s: Tauri<'_, App>, texts: Vec<String>) -> Res<Vec<Option<crate::translate::Translation>>> {
+    if texts.len() > 64 {
+        return Err("Too many texts at once.".into());
+    }
+    Ok(crate::translate::or_translate_many(&s.net, &texts, "zh").await)
+}
+
+/// The AI clients on this PC and whether this program is already written into their settings.
+#[tauri::command]
+fn mcp_clients() -> Vec<crate::mcp::McpClient> {
+    crate::mcp::clients()
+}
+
+/// One-click connect: writes this program into the client's MCP settings and lets AI agents connect.
+#[tauri::command]
+fn mcp_connect(s: Tauri<App>, id: String) -> Res<crate::mcp::McpClient> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let now = crate::mcp::connect(&id, &exe).map_err(text)?;
+    let mut set = s.settings();
+    if !set.agents_on {
+        set.agents_on = true;
+        s.save_settings(set).map_err(text)?;
+    }
+    Ok(now)
+}
+
+/// Take this program out of a client's MCP settings again.
+#[tauri::command]
+fn mcp_disconnect(id: String) -> Res<crate::mcp::McpClient> {
+    crate::mcp::disconnect(&id).map_err(text)
 }
 
 impl App {
@@ -3931,7 +4033,7 @@ fn diagnostics(s: Tauri<App>) -> String {
 pub(crate) fn diagnostics_now(s: &App) -> String {
     use std::fmt::Write;
     let b = boot_now(s);
-    let mut o = format!("Palm {}\n", b.version);
+    let mut o = format!("{} {}\n", BRAND, b.version);
     let show = |p: &Option<PathBuf>| p.as_ref().map_or("not set".into(), |p| p.display().to_string());
     let _ = writeln!(o, "Runner: {} {}", show(&b.settings.runner_exe), b.runner_error.unwrap_or_default());
     let _ = writeln!(o, "Extra mods folder: {}", show(&b.settings.mods_dir));
@@ -4122,6 +4224,13 @@ fn too_old(have: &str, newest: &str, latest: &serde_json::Value) -> bool {
     latest["oldest"].as_str().is_some_and(|o| v(have) < v(o) && v(o) <= v(newest))
 }
 
+/// This fork restarted its version numbers at 0.1.0. Releases of the old 1.x line (still the newest on the
+/// repository it is pushed to) are not updates for it: they would "update" it back to the version it came from.
+fn old_line(current: &str, newest: &str) -> bool {
+    let major = |v: &str| v.trim().trim_start_matches('v').split('.').next().and_then(|n| n.parse::<u64>().ok());
+    matches!((major(current), major(newest)), (Some(0), Some(n)) if n >= 1)
+}
+
 #[derive(Serialize)]
 struct PalmUpdate {
     version: String,
@@ -4156,6 +4265,8 @@ fn update_error(e: tauri_plugin_updater::Error) -> anyhow::Error {
 #[tauri::command]
 async fn app_update(app: AppHandle) -> Res<Option<PalmUpdate>> {
     let found = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| format!("Could not check for a new version: {e}"))?;
+    // Releases of the old 1.x line are not updates for 0.x builds of this fork.
+    let found = found.filter(|u| !old_line(&u.current_version, &u.version));
     let found = found.map(|u| PalmUpdate { must: too_old(&u.current_version, &u.version, &u.raw_json), failed: update_failed(&app.state::<App>().data, &u.version), version: u.version, installed: is_installed() });
     if !is_installed() && !found.as_ref().is_some_and(|u| u.must) {
         return Err("This copy of Palm was not installed, so it cannot update itself. Run the installer once.".into());
@@ -4415,7 +4526,7 @@ impl App {
         }
         let from = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.display().to_string())).unwrap_or_default();
         // The folder tells two copies of Palm apart.
-        say(&app.data, &format!("Palm {} started{} from {}", env!("CARGO_PKG_VERSION"), if agent { " for an AI agent" } else { "" }, scrub(&from)));
+        say(&app.data, &format!("{} {} started{} from {}", BRAND, env!("CARGO_PKG_VERSION"), if agent { " for an AI agent" } else { "" }, scrub(&from)));
         *lock(&app.notice) = (!notes.is_empty()).then(|| notes.join("\n"));
         Ok(app)
     }
@@ -4528,7 +4639,50 @@ fn keep_size(w: &tauri::WebviewWindow, file: &Path) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Local installer packages ("package mods"): their own PowerShell installer rebuilds the game's
+// files. See pkg.rs. These are the only commands that start a program that came with a mod.
+
+/// The runner's folder (the one holding its exe and its `mods` folder) and the game folder.
+fn pkg_places(set: &Settings) -> (Option<PathBuf>, Option<PathBuf>) {
+    (set.runner_exe.as_deref().and_then(Path::parent).map(Path::to_path_buf), set.game_dir.clone())
+}
+
+#[tauri::command(async)]
+fn pkg_list(s: Tauri<App>) -> Res<Vec<crate::pkg::PackageInfo>> {
+    let set = s.settings();
+    let (runner, game) = pkg_places(&set);
+    Ok(crate::pkg::list(&s.data, runner.as_deref(), game.as_deref()))
+}
+
+#[tauri::command(async)]
+fn pkg_add_root(s: Tauri<App>, path: String) -> Res<Vec<crate::pkg::PackageInfo>> {
+    let set = s.settings();
+    let (runner, game) = pkg_places(&set);
+    crate::pkg::add_root(&s.data, &path, runner.as_deref(), game.as_deref())
+}
+
+#[tauri::command(async)]
+fn pkg_remove_root(s: Tauri<App>, path: String) -> Res<Vec<crate::pkg::PackageInfo>> {
+    let set = s.settings();
+    let (runner, game) = pkg_places(&set);
+    Ok(crate::pkg::remove_root(&s.data, &path, runner.as_deref(), game.as_deref()))
+}
+
+/// Run the package's own script: `install`, `uninstall` or `status`. Blocks until the script ends.
+#[tauri::command(async)]
+fn pkg_run(s: Tauri<App>, dir: String, action: String) -> Res<crate::pkg::PkgRun> {
+    let set = s.settings();
+    let (runner, game) = pkg_places(&set);
+    let run = crate::pkg::run(&s.data, &dir, &action, runner.as_deref(), game.as_deref());
+    say(&s.data, &format!("Package {}: {} -> exit {}", dir, action, run.code));
+    Ok(run)
+}
+
 pub fn run() {
+    if let Some(code) = crate::pkg::cli() {
+        std::process::exit(code);
+    }
     let context = tauri::generate_context!();
     // `palm --mcp` and `palm --json` serve AI agents and scripts: no window, no single-instance check.
     if let Some(code) = crate::agent::main(&context.config().identifier) {
@@ -4552,8 +4706,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol("thumb", |ctx, req, reply| {
             let app = ctx.app_handle().clone();
-            // "u" asks for the author's own picture, "s240" for a copy 240 wide.
-            let (size, url) = req.uri().query().and_then(|q| q.split_once('=')).unwrap_or_default();
+            // "u" asks for the author's own picture, "s240" for a copy 240 wide. A trailing "&r=1" asks again.
+            let (size, rest) = req.uri().query().and_then(|q| q.split_once('=')).unwrap_or_default();
+            let url = rest.split('&').next().unwrap_or_default();
             let width = size.strip_prefix('s').and_then(|w| w.parse().ok());
             let url = hex::decode(url).ok().and_then(|b| String::from_utf8(b).ok()).filter(|u| !u.is_empty());
             tauri::async_runtime::spawn(async move {
@@ -4574,7 +4729,7 @@ pub fn run() {
         })
         .setup(|app| Ok(setup(app.handle())?))
         .invoke_handler(tauri::generate_handler![
-            boot, dismiss_notice, save_settings, allow_program, find_folders, catalogue, catalogue_kept, verify_listings, releases, readme, pictures, precheck, add_link, remove_link,
+            boot, dismiss_notice, save_settings, allow_program, find_folders, catalogue, catalogue_kept, verify_listings, releases, readme, pictures, precheck, translate_text, translate_many, mcp_clients, mcp_connect, mcp_disconnect, add_link, remove_link,
             download, site_open, site_close, site_say, site_pick, list_downloads, download_action, prepare, choose, discard, install, installed, still_works, uninstall_preview,
             uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, keys_switch, keys_in_game, keyboard, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
             purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, defender_update, open_protection_history, restart_app, reveal,
@@ -4582,7 +4737,8 @@ pub fn run() {
             options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, warnings_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
             report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_save,
-            modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget, modpacks::stars, modpacks::stars_mine, modpacks::star
+            modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget, modpacks::stars, modpacks::stars_mine, modpacks::star,
+            pkg_list, pkg_add_root, pkg_remove_root, pkg_run
         ])
         .run(context)
         .expect("Palm could not start");
@@ -5220,6 +5376,13 @@ mod tests {
         for odd in [json!({}), json!({ "oldest": null }), json!({ "oldest": "" }), json!({ "oldest": "9.0.0" })] {
             assert!(!too_old("1.0.1", "1.0.20", &odd), "{odd}");
         }
+    }
+
+    #[test]
+    fn releases_of_the_old_1x_line_are_no_updates_for_0x_builds() {
+        assert!(old_line("0.1.0", "1.1.10") && old_line("0.1.0", "v1.2.0") && old_line("0.9.9", "1.0.0"));
+        assert!(!old_line("0.1.0", "0.2.0") && !old_line("1.0.0", "1.1.0") && !old_line("1.0.0", "2.0.0"));
+        assert!(!old_line("0.1.0", "nonsense") && !old_line("", "1.0.0"));
     }
 
     #[test]

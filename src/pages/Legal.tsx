@@ -37,6 +37,7 @@ export function Legal({ onClose }: { onClose: (hide: boolean) => void }) {
           <li>
             {t("Palm is an independent, fan-made tool. It is not made, approved or supported by Rockstar Games or Take-Two Interactive. Grand Theft Auto and its names belong to their owners.")}
           </li>
+          <li>{t("This software is based on the open-source project Palm, reworked by 孤独的狼. It is not an official release of the original author.")}</li>
         </ul>
         <p className="tip">
           <b>{t("Recommended:")}</b> {t("when the official PC version of GTA VI comes out, you can use Palm with your own copy of it too. That is the way we recommend playing with mods.")}
