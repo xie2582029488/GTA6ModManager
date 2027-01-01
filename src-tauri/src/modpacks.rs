@@ -169,7 +169,7 @@ pub struct Here {
 // ---- Asking the server
 
 async fn ask<T: DeserializeOwned>(s: &App, method: reqwest::Method, path: &str, key: Option<&str>, body: Option<Value>) -> Result<T> {
-    let wait = if method == reqwest::Method::GET { 12 } else { 20 };
+    let wait = if method == reqwest::Method::GET { 6 } else { 20 };
     let mut r = s.net.client.request(method, format!("{}/v1/{path}", server_for(s))).timeout(Duration::from_secs(wait));
     if let Some(k) = key {
         r = r.bearer_auth(k);

@@ -5,6 +5,34 @@ export type Change = { version: string; date: string; notes: string };
 /** Newest first. `version` matches the build's version so the running version is shown first. */
 export const CHANGELOG: Change[] = [
   {
+    version: "1.0.0",
+    date: "2027-01-02",
+    notes: `**免费翻译引擎 · 下载安全校验 · 社区模组包镜像 · 1.0.0**
+
+> 版本号：本轮 +4 项功能、+1 项修正（共 +5 项，+0.1.0），0.1.0 起累计 45 项 → **1.0.0**。
+
+### 实时翻译引擎扩充到 14 个
+- 在原有 Bing / Bing 全球 / 彩云小译 / 有道 / MyMemory / Google 基础上，新增 **搜狗翻译、百度翻译、阿里翻译、金山爱词霸、讯飞翻译、Reverso、iTranslate、Lingvanex** 8 个免费引擎；「自动」会按各引擎实际连接速度持续择优。
+- 设置 → 翻译中心可填写 **百度翻译 AppID 与密钥**（百度官方通用翻译免费额度，自行申请）；未配置时引擎列表会提示，其余引擎不受影响。
+
+### 下载完成后哈希校验与病毒检查
+- 下载完成自动重算 **SHA-256**：发布方公布了哈希时严格比对，不一致的文件会被删除并提示；未公布时标记「未公布」。
+- 自动调用 **Windows Defender** 扫描下载文件，显示「干净 / 威胁 / 不可用」；设置 → 下载与网络可填 **VirusTotal API Key**，按文件 SHA-256 查询多引擎结果（只查询哈希，不上传文件）。
+- 下载页给每个完成项显示校验徽标与「重新校验」按钮；发现哈希不一致或扫描到威胁时**禁用安装按钮并拦截危险文件**。
+
+### 社区模组包只读快照（解决 workers.dev 直连失败）
+- 「palm-modpacks.palm-mods.workers.dev」 在中国大陆通常无法直连：现在直连失败时自动回退到本仓库 「docs/modpacks/」 的只读快照（列表、详情、星标数），页面顶部会提示当前显示的是社区快照。
+- 新增 GitHub Actions 工作流 「sync-modpacks.yml」，约每 30 分钟从官方模组包服务器同步快照，筛选 / 搜索 / 排序 / 分页在本地按相同规则完成；发布与修改仍走原服务器。
+
+### GitHub 附件图片镜像加速
+- 「github.com/user-attachments」 图片会 302 到 S3，大陆下载很慢：新增 「mirror-images.yml」 工作流，自动把 「seed.json」 里的 GitHub 附件预览图转成 1280px 宽 **WebP** 并存入 「docs/image-mirror/」。
+- 客户端读取这类图片时优先走 「raw.githubusercontent.com」 上的镜像（约缩小 80% 以上、加载更快），镜像不存在时自动回退原地址；测试 644 KB PNG 镜像后仅 88 KB。
+
+### 修正
+- 中文模组社区名称由误写的「Tequila 中文社区」更正为 **Vre+（中文模组社区 vre+）**，README、来源说明与更新日志同步更正。
+- 另：实测 Tiana 云函数所在网络同样无法连接 workers.dev 与 GitHub 附件（连接重置 / 超时），因此模组包与图片加速最终改用 GitHub Actions 快照 + 镜像方案；Tiana 中继保留为备用。`,
+  },
+  {
     version: "0.9.0",
     date: "2027-01-02",
     notes: `**AI 助手 · 网络与翻译中心 · 社区健康度 · 0.9.0**
