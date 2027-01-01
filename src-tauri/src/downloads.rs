@@ -60,11 +60,70 @@ const CANCEL: u8 = 2;
 /// Seconds to wait before another try after a lost connection.
 const PAUSES: [u64; 2] = if cfg!(test) { [0, 0] } else { [2, 6] };
 /// Added once every try timed out: what is left for the user to do.
-const SLOW: &str = ", and Palm tried several times. Your connection to this site is slow or blocked. Retry later, or download the file in your browser and drop it on Palm's window.";
+const SLOW: &str = ", and GTA6 Mod Manager tried several times. Your connection to this site is slow or blocked. Retry later, or download the file in your browser and drop it on GTA6 Mod Manager's window.";
+/// The same for a GitHub release file, where the mirrors were tried as well.
+const SLOW_GITHUB: &str = ", and GTA6 Mod Manager tried several times, directly and through GitHub mirrors. Your connection to this site is slow or blocked. Retry later, or download the file in your browser and drop it on GTA6 Mod Manager's window.";
 /// Bytes that must arrive for a try to count as getting on.
 const PROGRESS: u64 = if cfg!(test) { 1 } else { 1 << 20 };
 /// Most bytes per second all downloads together may take, in KB/s. 0: no limit.
 static LIMIT_KBPS: AtomicU64 = AtomicU64::new(0);
+
+/// Public mirrors for GitHub release files, used when github.com is slow or blocked. Each one
+/// takes the whole github.com address after its trailing slash.
+const GH_MIRRORS: &[&str] = &[
+    "https://gh-proxy.org/",
+    "https://ghproxy.net/",
+    "https://v6.gh-proxy.org/",
+    "https://gh-proxy.com/",
+    "https://hk.gh-proxy.com/",
+    "https://cdn.gh-proxy.com/",
+    "https://ghfast.top/",
+    "https://gh.llkk.cc/",
+    "https://github.moeyy.xyz/",
+    "https://mirror.ghproxy.com/",
+];
+/// How long one source gets to answer a tiny probe with the first bytes of the file.
+const PROBE_TIMEOUT: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(7) };
+/// The first kilobyte is enough to tell a working mirror from an error page or a dead one.
+const PROBE_RANGE: &str = "bytes=0-1023";
+
+/// A github.com release file: the kind of address mirrors can carry.
+fn is_github_release(url: &str) -> bool {
+    url.starts_with("https://github.com/") && url.contains("/releases/download/")
+}
+
+/// Mirror addresses for a GitHub release file, in the order they are listed above.
+fn mirror_urls(url: &str) -> Vec<String> {
+    if !is_github_release(url) {
+        return Vec::new();
+    }
+    GH_MIRRORS.iter().map(|m| format!("{m}{url}")).collect()
+}
+
+/// Ask one address for the first kilobyte and wait until some of it actually arrives.
+/// A mirror that answers with headers and then stalls must not win the race.
+async fn probe(client: &reqwest::Client, url: &str) -> Option<Duration> {
+    let started = Instant::now();
+    let work = async {
+        let resp = client.get(url).header("Range", PROBE_RANGE).send().await.ok()?;
+        let code = resp.status().as_u16();
+        if code != 200 && code != 206 {
+            return None;
+        }
+        let html = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|t| t.to_ascii_lowercase().starts_with("text/html"));
+        if html {
+            return None;
+        }
+        let mut body = resp.bytes_stream();
+        let first = body.next().await?.ok()?;
+        if first.is_empty() {
+            return None;
+        }
+        Some(())
+    };
+    tokio::time::timeout(PROBE_TIMEOUT, work).await.ok()??;
+    Some(started.elapsed())
+}
 
 /// Sets the download speed cap (KB/s, 0 = no limit). Read at every chunk, so it works on running downloads too.
 pub fn set_limit(kbps: u64) {
@@ -244,7 +303,8 @@ impl Downloads {
                 Err(e) => {
                     let mut why = crate::fsx::explain(&e);
                     if why.ends_with("took too long to answer") {
-                        why += SLOW;
+                        let github = me.get(&id).is_ok_and(|i| is_github_release(&i.url));
+                        why += if github { SLOW_GITHUB } else { SLOW };
                     }
                     if let Ok(i) = me.get(&id) {
                         me.say(&i, &format!("failed: {why}"));
@@ -294,10 +354,43 @@ impl Downloads {
         }
     }
 
+    /// Pick the quickest answer for a GitHub release file: github.com itself or any working mirror.
+    /// None for every other host (used as it is) and when nothing answered (left to the direct + API route).
+    async fn pick_source(&self, item: &Item) -> Option<String> {
+        if !is_github_release(&item.url) {
+            return None;
+        }
+        let mut set = tokio::task::JoinSet::new();
+        for url in std::iter::once(item.url.clone()).chain(mirror_urls(&item.url)) {
+            let client = self.net.client.clone();
+            set.spawn(async move {
+                let took = probe(&client, &url).await;
+                (url, took)
+            });
+        }
+        while let Some(done) = set.join_next().await {
+            if let Ok((url, Some(took))) = done {
+                set.abort_all();
+                let mirror = url != item.url;
+                let at = reqwest::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+                let which = if mirror { format!("mirror {at}") } else { format!("direct {at}") };
+                self.say(item, &format!("source picked in {} ms: {which}", took.as_millis()));
+                return Some(url);
+            }
+        }
+        None
+    }
+
     async fn transfer(&self, id: &str, signal: &AtomicU8) -> Result<End> {
         let item = self.get(id)?;
         let tmp = part(&item.path);
-        let host = reqwest::Url::parse(&item.url)?.host_str().unwrap_or_default().to_string();
+        let picked = tokio::select! {
+            p = self.pick_source(&item) => p,
+            () = stopped(signal) => return Ok(End::Stopped(signal.load(Ordering::SeqCst))),
+        };
+        let source = picked.unwrap_or_else(|| item.url.clone());
+        let mirror = source != item.url;
+        let host = reqwest::Url::parse(&source)?.host_str().unwrap_or_default().to_string();
         if let Some(why) = self.net.waiting(&host) {
             bail!(why);
         }
@@ -307,17 +400,22 @@ impl Downloads {
             have = 0;
         }
         let resumed = |req: reqwest::RequestBuilder| match &item.etag {
-            Some(tag) if have > 0 => req.header("Range", format!("bytes={have}-")).header("If-Range", tag),
+            // A mirror may hand out its own tag, so resuming asks for the range without If-Range.
+            Some(tag) if have > 0 && !mirror => req.header("Range", format!("bytes={have}-")).header("If-Range", tag),
+            _ if have > 0 => req.header("Range", format!("bytes={have}-")),
             _ => req,
         };
         let ask = async {
-            let e = match resumed(self.net.client.get(&item.url)).send().await {
+            let e = match resumed(self.net.client.get(&source)).send().await {
                 Ok(r) => return Ok(r),
                 Err(e) => {
-                    let at = if e.is_connect() { crate::net::holder(&item.url).await } else { None };
+                    let at = if e.is_connect() && !mirror { crate::net::holder(&source).await } else { None };
                     Lost(friendly(at.as_deref().unwrap_or(&host), &e).to_string())
                 }
             };
+            if mirror {
+                return Err(e);
+            }
             let Some(req) = self.net.through_api(&item.url).await else { return Err(e) };
             self.say(&item, &format!("{e}, so it is asked for through GitHub's API"));
             resumed(req).send().await.ok().filter(|r| r.status().is_success()).ok_or(e)
@@ -329,7 +427,8 @@ impl Downloads {
         };
         // Hosts only: the full address can carry a token.
         let via = resp.url().host_str().filter(|h| *h != host).map(|h| format!(" -> {h}")).unwrap_or_default();
-        self.say(&item, &format!("direct from {host}{via}, HTTP {}", resp.status().as_u16()));
+        let route = if mirror { "mirror" } else { "direct" };
+        self.say(&item, &format!("{route} from {host}{via}, HTTP {}", resp.status().as_u16()));
         if self.net.limited(&resp) {
             bail!("{host} is limiting downloads right now. Try again later.");
         }
@@ -358,7 +457,8 @@ impl Downloads {
         });
         let mut fetched = false;
         if !resuming && have == 0 && rangeable && total >= PARALLEL_FROM {
-            match self.parts(id, &item, signal, &host, total, etag.as_deref()).await? {
+            let tag = if mirror { None } else { etag.as_deref() };
+            match self.parts(id, &item, signal, &host, &source, total, tag).await? {
                 Parts::Done => {
                     have = total;
                     fetched = true;
@@ -436,7 +536,7 @@ impl Downloads {
     ///
     /// `Parts::Single` is the answer when the host ignores the ranges: nothing is kept then, and the
     /// caller fetches the file over one connection as before.
-    async fn parts(&self, id: &str, item: &Item, signal: &AtomicU8, host: &str, total: u64, etag: Option<&str>) -> Result<Parts> {
+    async fn parts(&self, id: &str, item: &Item, signal: &AtomicU8, host: &str, source: &str, total: u64, etag: Option<&str>) -> Result<Parts> {
         let n = (total / PART_LEAST).clamp(1, PARALLEL_PARTS);
         let each = total.div_ceil(n);
         let mut slices: Vec<Slice> = Vec::new();
@@ -459,7 +559,7 @@ impl Downloads {
         // Each part keeps its own count; `got` says where the whole file is.
         let work: Vec<_> = slices.iter().map(|s| (s.file.clone(), s.from, s.to, s.want, s.have)).collect();
         let jobs = work.into_iter().map(|(file, from, to, want, have)| async move {
-            self.one_part(id, item, signal, host, etag, &file, Slice { file: PathBuf::new(), from, to, want, have }, got, mark).await
+            self.one_part(id, signal, host, source, etag, &file, Slice { file: PathBuf::new(), from, to, want, have }, got, mark).await
         });
         let results: Vec<Result<(), PartErr>> = futures_util::stream::iter(jobs).buffered(n as usize).collect().await;
         let mut lost: Option<String> = None;
@@ -505,13 +605,13 @@ impl Downloads {
 
     /// One range of a file, asked for again from where it stopped when the connection is lost.
     #[allow(clippy::too_many_arguments)]
-    async fn one_part(&self, id: &str, item: &Item, signal: &AtomicU8, host: &str, etag: Option<&str>, file: &Path, mut s: Slice, got: &AtomicU64, mark: &std::sync::Mutex<(Instant, u64)>) -> Result<(), PartErr> {
+    async fn one_part(&self, id: &str, signal: &AtomicU8, host: &str, source: &str, etag: Option<&str>, file: &Path, mut s: Slice, got: &AtomicU64, mark: &std::sync::Mutex<(Instant, u64)>) -> Result<(), PartErr> {
         let mut tries = 0u32;
         loop {
             if signal.load(Ordering::SeqCst) != RUN {
                 return Err(PartErr::Stopped(signal.load(Ordering::SeqCst)));
             }
-            let mut req = self.net.client.get(&item.url).header("Range", format!("bytes={}-{}", s.from + s.have, s.to));
+            let mut req = self.net.client.get(source).header("Range", format!("bytes={}-{}", s.from + s.have, s.to));
             if let Some(tag) = etag {
                 req = req.header("If-Range", tag);
             }
@@ -646,6 +746,18 @@ mod tests {
         std::fs::write(t.path().join("a.zip"), "").unwrap();
         assert_eq!(free_name(t.path(), "a.zip", &[]), t.path().join("a (2).zip"));
         assert_eq!(free_name(t.path(), "b.zip", &[]), t.path().join("b.zip"));
+    }
+
+    #[test]
+    fn only_github_release_files_get_mirrors() {
+        let release = "https://github.com/someone/mod/releases/download/v1.2/mod.zip";
+        let mirrors = mirror_urls(release);
+        assert_eq!(mirrors.len(), GH_MIRRORS.len());
+        assert!(mirrors.iter().all(|m| m.ends_with(release) && m.starts_with("https://")));
+        assert!(mirrors.iter().all(|m| !m.starts_with("https://github.com/")));
+        assert!(mirror_urls("https://github.com/someone/mod/archive/refs/heads/main.zip").is_empty());
+        assert!(mirror_urls("https://example.org/mod.zip").is_empty());
+        assert!(mirror_urls("https://github.com.evil.example/mod/releases/download/v1/mod.zip").is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]

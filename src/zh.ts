@@ -2749,6 +2749,8 @@ export const patterns: [RegExp, string][] = [
   [/^It is far smaller than the mod's main file on its page\. The whole mod is (.+)\.$/, "它比模组页面上的主文件小得多。完整模组是 $1。"],
   [/^Native mods are switched off in (Vodka|Vodka Continued|Tequila)'s launcher\.$/, "原生模组已在 $1 的启动器里关闭。"],
   [/^(\S+\.exe) is not beside this launcher\. Extract the whole (.+) download into one folder, then choose the launcher again\.$/, "这个启动器旁边没有 $1。请把下载的 $2 完整解压到一个文件夹，再重新选择启动器。"],
+  [/^(.+?) took too long to answer, and GTA6 Mod Manager tried several times, directly and through GitHub mirrors\. Your connection to this site is slow or blocked\. Retry later, or download the file in your browser and drop it on GTA6 Mod Manager's window\.$/, "$1 响应超时，GTA6 模组管理器已重试多次（直连和 GitHub 加速镜像都试过了）。你与该网站的连接很慢或被屏蔽。请稍后重试，或在浏览器中下载该文件，然后把它拖到 GTA6 模组管理器窗口上。"],
+  [/^(.+?) took too long to answer, and GTA6 Mod Manager tried several times\. Your connection to this site is slow or blocked\. Retry later, or download the file in your browser and drop it on GTA6 Mod Manager's window\.$/, "$1 响应超时，GTA6 模组管理器已重试多次。你与该网站的连接很慢或被屏蔽。请稍后重试，或在浏览器中下载该文件，然后把它拖到 GTA6 模组管理器窗口上。"],
   [/^(.+?) took too long to answer, and Palm tried several times\. Your connection to this site is slow or blocked\. Retry later, or download the file in your browser and drop it on Palm's window\.$/, "$1 响应超时，Palm 已重试多次。你与该网站的连接很慢或被屏蔽。请稍后重试，或在浏览器中下载该文件，然后把它拖到 Palm 窗口上。"],
   [/^(.+?) took too long to answer$/, "$1 响应超时"],
   [/^Nothing was changed: every file was put back: (?:Replacing|Removing) (.+)\. Close this first, it uses the file: (.+): (.+)$/, "没有更改任何内容，所有文件都已恢复原样。Palm 无法替换 $1，因为它正在被使用。请先关闭：$2。（$3）"],

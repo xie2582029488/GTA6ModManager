@@ -267,17 +267,10 @@ export function Home() {
       <section className="hero glass">
         <div className="scene" aria-hidden>
           <div className="sky" />
-          <div className="sun" />
-          <svg className="palm" viewBox="20 22 116 106" fill="currentColor">
-            <path d="M66 126Q80 96 75 60H82Q90 98 80 126Z" />
-            <path d="M78 60Q54 36 24 56Q54 50 78 66Z" />
-            <path d="M78 60Q102 36 132 56Q102 50 78 66Z" />
-            <path d="M78 60Q50 56 38 90Q58 68 80 67Z" />
-            <path d="M78 60Q106 56 118 90Q98 68 76 67Z" />
-            <path d="M78 62Q68 28 40 26Q62 40 76 66Z" />
-            <path d="M78 62Q88 28 116 26Q94 40 80 66Z" />
-          </svg>
-          <div className="sea" />
+        </div>
+        <div className="hero-brand" aria-hidden>
+          <span className="halo" />
+          <Logo size={150} className="hero-mark" />
         </div>
         <div className="hero-text">
           <span className="eyebrow">

@@ -2241,48 +2241,59 @@ body {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  overflow: hidden;
 }
 .scene .sky {
   position: absolute;
   inset: 0;
-  background: radial-gradient(520px 260px at 78% 100%, color-mix(in srgb, var(--accent-2) 42%, transparent), transparent 70%),
-    radial-gradient(700px 300px at 80% 110%, color-mix(in srgb, var(--accent) 38%, transparent), transparent 70%),
-    linear-gradient(180deg, rgb(46 22 74 / 0.55), rgb(60 20 70 / 0.35) 60%, rgb(255 79 149 / 0.12));
+  background: radial-gradient(560px 280px at 86% 42%, color-mix(in srgb, var(--accent) 24%, transparent), transparent 70%),
+    radial-gradient(700px 300px at 78% 118%, color-mix(in srgb, var(--accent-2) 20%, transparent), transparent 70%),
+    linear-gradient(115deg, transparent 42%, color-mix(in srgb, var(--accent) 7%, transparent));
 }
-/* The logo's sun, sinking into the sea at the right edge. */
-.scene .sun {
+/* Our own mark takes the corner the old palm sunset used to fill. It is a grid
+   item on the first row so it stays centred on the welcome card and can never
+   be covered by the last-played card below. */
+.hero-brand {
+  position: relative;
+  z-index: 1;
+  grid-row: 1;
+  grid-column: 1;
+  align-self: center;
+  justify-self: end;
+  margin-right: 6%;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.hero-brand .halo {
   position: absolute;
-  right: 9%;
-  top: 22px;
-  width: 150px;
-  height: 150px;
+  width: 270px;
+  height: 270px;
   border-radius: 50%;
-  background: linear-gradient(var(--accent-2) 36%, var(--accent) 36%);
-  mask: linear-gradient(#000 36%, #0000 36% 40%, #000 40% 50%, #0000 50% 54%, #000 54% 62%, #0000 62% 67%, #000 67% 76%, #0000 76%);
-  filter: drop-shadow(0 0 40px color-mix(in srgb, var(--accent) 60%, transparent));
-  opacity: 0.92;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 36%, transparent) 0%, transparent 64%);
+  filter: blur(8px);
 }
-.scene .sea {
+.hero-brand::before {
+  content: "";
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 130px;
-  bottom: 0;
-  background: repeating-linear-gradient(180deg, color-mix(in srgb, var(--accent) 26%, transparent) 0 2px, transparent 2px 9px),
-    linear-gradient(180deg, rgb(20 10 34 / 0.5), rgb(13 11 21 / 0.85));
-  mask: linear-gradient(90deg, transparent, #000 45%);
+  width: 204px;
+  height: 204px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  box-shadow: 0 0 0 14px color-mix(in srgb, var(--accent) 5%, transparent), inset 0 0 0 14px color-mix(in srgb, var(--accent) 4%, transparent);
 }
-.scene .palm {
-  position: absolute;
-  right: calc(9% + 84px);
-  top: 28px;
-  width: 122px;
-  color: #120b1d;
-  opacity: 0.95;
+.hero-brand .hero-mark {
+  position: relative;
+  width: 148px;
+  height: 148px;
+  filter: drop-shadow(0 22px 36px rgb(0 0 0 / 0.45)) drop-shadow(0 0 30px color-mix(in srgb, var(--accent) 32%, transparent));
 }
 /* The text sits on a frosted strip so it stays readable over the scene. */
 .hero-text {
   position: relative;
+  z-index: 1;
+  grid-row: 1;
+  grid-column: 1;
   justify-self: start;
   max-width: min(560px, 100%);
   min-width: 0;
@@ -2317,6 +2328,10 @@ body {
 }
 .hero .btn:not(.main) {
   background: rgb(255 255 255 / 0.1);
+}
+.hero > .last {
+  grid-row: 2;
+  grid-column: 1;
 }
 /* The last session, on the water under the sunset. */
 .last {
@@ -2551,18 +2566,25 @@ body {
 }
 
 @media (max-width: 1160px) {
-  .scene .palm,
-  .scene .sun {
-    right: 3%;
+  .hero-brand {
+    margin-right: 3%;
   }
-  .scene .palm {
-    right: calc(3% + 84px);
+  .hero-brand .hero-mark {
+    width: 128px;
+    height: 128px;
+  }
+  .hero-brand::before {
+    width: 178px;
+    height: 178px;
   }
 }
 @media (max-width: 900px) {
-  .scene .sun,
-  .scene .palm {
-    opacity: 0.35;
+  .hero-brand {
+    margin-right: 2%;
+    opacity: 0.4;
+  }
+  .hero-brand .halo {
+    display: none;
   }
   .last {
     grid-template-columns: minmax(0, 1fr);
