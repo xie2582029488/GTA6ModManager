@@ -79,3 +79,16 @@ src-tauri/src/           Rust 后端
   sources/…              其余模组来源
   agent.rs               --mcp / --json（AI 智能体与脚本接口）
 ```
+
+## 发布与自动更新（GitHub Actions）
+
+仓库自带 `.github/workflows/release.yml`：推一个 `v*` 标签就自动在 Windows 上构建 NSIS 安装包、生成更新签名文件 `latest.json`，并创建一份草稿 Release；到 Releases 里点「Publish release」后，客户端就会从 `https://github.com/xie2582029488/GTA6ModManager/releases/latest/download/latest.json` 收到更新。版本号在 `src-tauri/Cargo.toml`、`package.json`、`src-tauri/tauri.conf.json` 中的 `version` 与 `src/changelog.ts` 同步维护。
+
+首次配置（只做一次）：
+
+1. 生成一对更新签名密钥：`npx tauri signer generate -w %USERPROFILE%\.tauri\gta6modmanager.key`（会提示设置私钥密码）。
+2. 把输出的**公钥**填进 `src-tauri/tauri.conf.json` → `plugins.updater.pubkey`（换掉原来的）。
+3. 在 GitHub 仓库 Settings → Secrets and variables → Actions 新建两个 Secret：`TAURI_SIGNING_PRIVATE_KEY`（`gta6modmanager.key` 文件全文，或 `gta6modmanager.key.pub` 旁边的私钥内容）与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（第 1 步设的密码）。
+4. 发版：`git tag v0.3.0 && git push origin v0.3.0`，等 Actions 跑完到 Releases 里发布草稿。
+
+说明：私钥只存在你本地与仓库 Secrets 里，绝不提交进仓库（`.gitignore` 已排除 `*.key`）；客户端只接受用对应私钥签名过的更新包。0.x 版本会忽略旧仓库遗留的 1.x 发布，只认 0.x（以及将来 1.x 之后同线的）本仓库发布。

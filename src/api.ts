@@ -90,6 +90,10 @@ export type Settings = {
   startPage: string;
   refreshOnStart: boolean;
   sourceRefreshMins: number;
+  uiScale?: string;
+  autoStart?: boolean;
+  tray?: boolean;
+  downloadLimitKbps?: number;
   backupDays: number;
   deleteAfterInstall: boolean;
   autoUpdate: boolean;
@@ -237,7 +241,7 @@ export type Boot = {
   exe: string;
 };
 export type Candidate = { path: string; foundBy: string; version: string | null; test: boolean };
-export type SourceState = { id: string; count: number; fetchedAt: number | null; stale: string | null; error: string | null };
+export type SourceState = { id: string; count: number; fetchedAt: number | null; tookMs?: number | null; stale: string | null; error: string | null };
 export type Catalogue = { mods: Listed[]; sources: SourceState[] };
 export type Asset = { name: string; url: string; size: number; sha256: string | null; unusable: string | null; recommended: boolean };
 export type Release = { tag: string; notes: string; at: string | null; prerelease: boolean; assets: Asset[] };
@@ -596,6 +600,7 @@ export const api = {
   huntAction: (action: "start" | "ran" | "crashed" | "undo" | "stop" | "done") => invoke<void>("hunt_action", { action }),
   lastCrash: () => invoke<Crash | null>("last_crash"),
   undoSince: () => invoke<void>("undo_since"),
+  crashIsolate: () => invoke<string[]>("crash_isolate"),
   lastPlayed: () => invoke<Played>("last_played"),
   optionFiles: (id: string) => invoke<string[]>("options_list", { id }),
   readOptions: (id: string, path: string) => invoke<string>("options_read", { id, path }),

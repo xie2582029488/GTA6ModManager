@@ -4,6 +4,24 @@ export type Change = { version: string; date: string; notes: string };
 /** Newest first. `version` matches the build's version so the running version is shown first. */
 export const CHANGELOG: Change[] = [
   {
+    version: "0.3.0",
+    date: "2027-01-02",
+    notes: `**体验与稳定 · 0.3.0**
+
+### 界面体验
+- 设置 → 外观与声音：新增「界面缩放」90% / 100% / 110% / 125% / 150%，整个窗口立刻跟着变。
+- 新增 4 套配色：霓虹、极光、暗红、冰蓝（共 14 套）。
+- 新增「关闭窗口时最小化到托盘」与「开机自动启动 GTA6 模组管理器」；托盘菜单可显示主窗口或真正退出，开机自启只写当前用户的启动项（Run 键）。
+- 下载页新增「下载限速」：不限速 / 500 KB/s / 1 MB/s / 2 MB/s / 5 MB/s / 10 MB/s，正在下载的任务也立刻按新速度走。
+
+### 更省心
+- 崩溃提示条新增「隔离 XXX 并重试」：一键关掉崩溃报告点名的模组（没点名时是崩溃前最后改动的那个），再自动重新启动游戏。
+- 设置 → 模组来源：每个来源显示本次读取耗时，超过 8 秒标「（慢）」。
+
+### 发布
+- 新增 GitHub Actions 发布流水线（打 v* 标签自动构建 Windows 安装包、签名并发布 latest.json），自动更新端点指向本仓库，客户端自动更新从此可用。`,
+  },
+  {
     version: "0.2.0",
     date: "2027-01-02",
     notes: `**模组市场 · 更快 · 0.2.0**

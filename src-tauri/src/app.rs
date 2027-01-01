@@ -6,7 +6,10 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -134,6 +137,14 @@ pub struct Settings {
     pub modpacks_server: String,
     /// Mod sources the user added by address: JSON lists shaped like Vre+'s.
     pub custom_sources: Vec<CustomSource>,
+    /// Scale of the whole window, in percent: "90", "100", "110", "125" or "150".
+    pub ui_scale: String,
+    /// Start GTA6 Mod Manager together with Windows (the user's own Run key).
+    pub auto_start: bool,
+    /// Closing the window keeps GTA6 Mod Manager in the tray instead of quitting.
+    pub tray: bool,
+    /// Most bytes per second downloads may take, in KB/s. 0: no limit.
+    pub download_limit_kbps: u32,
 }
 
 /// A source the user added in the settings: a name and the address of a JSON mod list.
@@ -244,8 +255,30 @@ impl Default for Settings {
             allowed_programs: vec![],
             modpacks_server: String::new(),
             custom_sources: vec![],
+            ui_scale: "100".into(),
+            auto_start: false,
+            tray: true,
+            download_limit_kbps: 0,
         }
     }
+}
+
+/// Starts GTA6 Mod Manager together with Windows: one value in the user's own Run key, nothing system wide.
+fn set_autostart(on: bool) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    const NAME: &str = "GTA6ModManager";
+    /// No console window flashes up.
+    const HIDDEN: u32 = 0x0800_0000;
+    let out = if on {
+        let exe = std::env::current_exe().context("Cannot tell where GTA6 Mod Manager runs from")?;
+        std::process::Command::new("reg.exe").args(["add", KEY, "/v", NAME, "/t", "REG_SZ", "/d", &format!("\"{}\"", exe.display()), "/f"]).creation_flags(HIDDEN).output()?
+    } else {
+        std::process::Command::new("reg.exe").args(["delete", KEY, "/v", NAME, "/f"]).creation_flags(HIDDEN).output()?
+    };
+    // Turning it off when nothing was there is fine.
+    ensure!(out.status.success() || !on, "Windows refused to change the start-up entry: {}", String::from_utf8_lossy(&out.stderr).trim());
+    Ok(())
 }
 
 struct Staged {
@@ -430,9 +463,16 @@ impl App {
             }
         }
         s.custom_sources.retain(|c| !c.id.is_empty() && !c.url.is_empty());
+        let old = self.settings();
         fsx::write_json(&self.data.join("settings.json"), &s)?;
+        if old.auto_start != s.auto_start
+            && let Err(e) = set_autostart(s.auto_start)
+        {
+            say(&self.data, &format!("Could not change the start-up entry: {e:#}"));
+        }
         // Read at each source request, so the new interval works without a restart.
         sources::set_read_every(u64::from(s.source_refresh_mins.max(1)) * 60);
+        downloads::set_limit(u64::from(s.download_limit_kbps));
         *lock(&self.settings) = s;
         Ok(())
     }
@@ -1063,6 +1103,8 @@ pub struct SourceState {
     pub(crate) id: String,
     count: usize,
     fetched_at: Option<u64>,
+    /// How long reading this source took in this round, when it was asked at all.
+    took_ms: Option<u32>,
     stale: Option<String>,
     pub(crate) error: Option<String>,
 }
@@ -1097,7 +1139,8 @@ async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
         let each: Vec<String> = read.iter().map(|(id, _, t)| format!("{id} {t:.1} s")).collect();
         say(&s.data, &format!("The mod lists took {:.1} s: {}", began.elapsed().as_secs_f32(), each.join(", ")));
     }
-    for (id, list, _) in read {
+    for (id, list, t) in read {
+        let took_ms = Some((t * 1000.0) as u32);
         match list {
             Ok(l) => {
                 for m in l.mods.into_iter().filter(|m| !policy::unlisted(m)) {
@@ -1113,11 +1156,11 @@ async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
                         Some(_) => {}
                     }
                 }
-                states.push(SourceState { id: id.clone(), count: 0, fetched_at: Some(l.fetched_at), stale: l.stale, error: None });
+                states.push(SourceState { id: id.clone(), count: 0, fetched_at: Some(l.fetched_at), took_ms, stale: l.stale, error: None });
             }
             Err(e) => {
                 say(&s.data, &format!("Source {id}: {e:#}"));
-                states.push(SourceState { id: id.clone(), count: 0, fetched_at: None, stale: None, error: Some(text(e)) });
+                states.push(SourceState { id: id.clone(), count: 0, fetched_at: None, took_ms, stale: None, error: Some(text(e)) });
             }
         }
     }
@@ -3857,9 +3900,8 @@ fn watch_sessions(app: &AppHandle) {
     }
 }
 
-/// The last game crash, from Vodka's own report, unless it was dismissed.
-#[tauri::command(async)]
-fn last_crash(s: Tauri<App>) -> Res<Option<CrashInfo>> {
+/// The last game crash, from the runner's own report, unless it was dismissed.
+fn last_crash_now(s: &App) -> Result<Option<CrashInfo>> {
     s.with_env(|env| {
         let Some(r) = env.runner else { return Ok(None) };
         let Some(c) = saves::last_crash(&s.titles(r)).filter(|c| c.at > s.settings().seen_crash) else { return Ok(None) };
@@ -3891,7 +3933,41 @@ fn last_crash(s: Tauri<App>) -> Res<Option<CrashInfo>> {
         let since = good::since(&s.data, &s.library, &r.dir, env.records, c.at);
         Ok(Some(CrashInfo { at: c.at, named, newest, strangers, incomplete: c.incomplete, since }))
     })
-    .map_err(text)
+}
+
+#[tauri::command]
+fn last_crash(s: Tauri<App>) -> Res<Option<CrashInfo>> {
+    last_crash_now(&s).map_err(text)
+}
+
+/// Crash attribution, one click: switch off the mods the last crash points at — those its report names
+/// while they are on, and when it names none, the one changed last before it. The window then starts the
+/// game again by itself, so a crash that comes back names the next suspect.
+#[tauri::command]
+async fn crash_isolate(app: AppHandle) -> Res<Vec<String>> {
+    let prep: Result<Vec<(String, String)>> = (|| {
+        let s = app.state::<App>();
+        let info = last_crash_now(&s)?.context("There is no crash to look at")?;
+        s.idle_runner()?;
+        let mut targets: Vec<(String, String)> =
+            info.named.iter().filter(|x| x.on).filter_map(|x| x.id.clone().map(|id| (id, x.name.clone()))).collect();
+        if targets.is_empty()
+            && let Some(n) = info.newest.as_ref().filter(|x| x.on)
+            && let Some(id) = &n.id
+        {
+            targets.push((id.clone(), n.name.clone()));
+        }
+        ensure!(!targets.is_empty(), "No mod is left that could be switched off for this crash");
+        Ok(targets)
+    })();
+    let targets = prep.map_err(text)?;
+    let mut off = Vec::new();
+    for (id, name) in targets {
+        set_enabled(app.clone(), id, false).await?;
+        off.push(name);
+    }
+    say(&app.state::<App>().data, &format!("Isolated after the crash: {}", off.join(", ")));
+    Ok(off)
 }
 
 /// Undo what changed since the game last ran without a crash.
@@ -4476,6 +4552,7 @@ impl App {
         }
         // How long a source's list is kept before the site is asked again: one hour unless the user chose.
         sources::set_read_every(u64::from(settings.source_refresh_mins.max(1)) * 60);
+        downloads::set_limit(u64::from(settings.download_limit_kbps));
         // A new install has nothing to catch up on; release notes show after updates only.
         if !agent && !settings.onboarded && settings.seen_notes.is_empty() {
             settings.seen_notes = env!("CARGO_PKG_VERSION").into();
@@ -4579,6 +4656,7 @@ fn setup(app: &AppHandle) -> Result<()> {
         let _ = window.emit("trouble", what);
     });
     app.manage(state);
+    setup_tray(app);
     let app = app.clone();
     let watch = app.clone();
     std::thread::spawn(move || watch_sessions(&watch));
@@ -4594,6 +4672,71 @@ fn setup(app: &AppHandle) -> Result<()> {
         }
     });
     Ok(())
+}
+
+/// Set once the user picked Quit in the tray menu: the window may close for real then.
+static QUIT: AtomicBool = AtomicBool::new(false);
+
+/// Keeps GTA6 Mod Manager in the tray and hides the window on close, unless the user turned the tray off.
+fn setup_tray(app: &AppHandle) {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let menu = (|| -> Result<Menu<_>> {
+        let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
+        let quit = MenuItem::with_id(app, "quit", "退出 GTA6 模组管理器", true, None::<&str>)?;
+        Ok(Menu::with_items(app, &[&show, &quit])?)
+    })();
+    match menu {
+        Ok(menu) => {
+            let mut tray = TrayIconBuilder::with_id("gta6modmanager-tray").menu(&menu).tooltip("GTA6 模组管理器");
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            if let Err(e) = tray
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => show_main(app),
+                    "quit" => {
+                        QUIT.store(true, Ordering::SeqCst);
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        show_main(tray.app_handle());
+                    }
+                })
+                .build(app)
+            {
+                say(&data_dir(|| Ok(app.path().app_data_dir()?)).unwrap_or_default(), &format!("The tray icon could not be made: {e}"));
+            }
+        }
+        Err(e) => say(&data_dir(|| Ok(app.path().app_data_dir()?)).unwrap_or_default(), &format!("The tray menu could not be made: {e:#}")),
+    }
+    // Closing the window keeps GTA6 Mod Manager in the tray; the tray menu's quit really ends it.
+    if let Some(win) = app.get_webview_window("main") {
+        let handle = app.clone();
+        win.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let tray_on = handle.state::<App>().settings().tray;
+                if tray_on && !QUIT.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    if let Some(w) = handle.get_webview_window("main") {
+                        let _ = w.hide();
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// Brings the window back from the tray or from behind other windows.
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
 }
 
 /// The window's size when Palm was last closed, in the units of the screen's scaling.
@@ -4705,6 +4848,7 @@ pub fn run() {
     if !cfg!(debug_assertions) || std::env::var_os("PALM_DATA").is_none() {
         app = app.plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
                 let _ = w.unminimize();
                 let _ = w.set_focus();
             }
@@ -4750,7 +4894,7 @@ pub fn run() {
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
             report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_save,
             modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget, modpacks::stars, modpacks::stars_mine, modpacks::star,
-            pkg_list, pkg_add_root, pkg_remove_root, pkg_run
+            pkg_list, pkg_add_root, pkg_remove_root, pkg_run, crash_isolate
         ])
         .run(context)
         .expect("Palm could not start");

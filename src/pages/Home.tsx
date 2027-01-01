@@ -157,6 +157,10 @@ function CrashNote() {
   const left = others.filter(([, beside]) => beside).map(([n]) => n);
   // The last one installed was on when the game ran well, unless it is in `since`.
   const pick = c.named[0] ?? (c.incomplete || others.length || c.since ? null : c.newest);
+  // What the one-click isolate switches off: the mods the report names and that are still on; when it names
+  // none, the last one changed before the crash.
+  const suspects = c.named.filter((n) => n.on && n.id);
+  if (!suspects.length && pick?.id && pick.on) suspects.push(pick);
   const dismiss = () => s.attempt(async () => s.setBoot(await api.saveSettings({ ...s.boot.settings, seenCrash: c.at })));
   return (
     <div className="note bad">
@@ -195,6 +199,29 @@ function CrashNote() {
         {pick?.id && pick.on && (
           <Button busy={busy === "off"} disabled={!!busy || s.boot.runner?.running} onClick={() => void act("off", () => api.setEnabled(pick.id!, false), t("{name} is off", { name: pick.name }))}>
             {since.length ? t("Turn off {name}", { name: pick.name }) : t("Turn it off")}
+          </Button>
+        )}
+        {suspects.length > 0 && (
+          <Button
+            kind="main"
+            busy={busy === "isolate"}
+            disabled={!!busy || s.boot.runner?.running}
+            title={t("Switches these mods off, then starts the game again, so a crash that comes back points at the next suspect.")}
+            onClick={() => {
+              setBusy("isolate");
+              void s
+                .attempt(async () => {
+                  const off = await api.crashIsolate();
+                  s.toast(t("Turned off: {names}. Starting the game again.", { names: off.join(", ") }));
+                })
+                .then(async (ok) => {
+                  await s.reload();
+                  if (ok) s.playGame();
+                })
+                .finally(() => setBusy(""));
+            }}
+          >
+            {t("Isolate {name} and try again", { name: suspects.map((x) => x.name).join(", ") })}
           </Button>
         )}
         <Button onClick={() => s.go("installed", "hunt")}>{t("Find the mod")}</Button>

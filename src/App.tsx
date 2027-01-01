@@ -476,6 +476,9 @@ export function App() {
   useEffect(() => {
     if (!boot) return;
     document.documentElement.dataset.accent = boot.settings.accent;
+    // Whole-window scale from Settings, Look and sound. Chromium's zoom, so every panel follows it.
+    const scale = Number(boot.settings.uiScale || 100);
+    document.documentElement.style.setProperty("zoom", String((Number.isFinite(scale) && scale >= 50 ? scale : 100) / 100));
     setSounds(boot.settings.sounds);
     document.documentElement.dataset.still = String(boot.settings.reduceMotion);
     localStorage.setItem(LOOK, JSON.stringify({ accent: boot.settings.accent, still: String(boot.settings.reduceMotion) }));

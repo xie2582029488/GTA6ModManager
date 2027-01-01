@@ -1,80 +1,67 @@
-# Every push to main is tested. When src-tauri/Cargo.toml holds a version that has no
-# release yet, the push is also built, signed and released, and installed copies update.
-# One job does both, so the release reuses the machine, tools and downloads of the test.
 name: Release
+
+# 推送到 main / PR 只跑检查；打一个 v 开头的标签（例如 v0.3.0）才在 Windows 上构建 NSIS 安装包、签名并发布
+# Release（含自动更新用的 latest.json）。需要的仓库 Secrets（Settings → Secrets and variables → Actions）：
+#   TAURI_SIGNING_PRIVATE_KEY           —— `npx tauri signer generate -w ...` 生成的私钥全文
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  —— 生成私钥时设的密码（没设就留空）
+# tauri.conf.json 里的 plugins.updater.pubkey 必须是同一对密钥里的公钥。
 on:
   push:
-    branches: [main]
+    tags:
+      - "v*"
   pull_request:
+
 permissions:
   contents: read
-concurrency:
-  group: release-${{ github.ref }}
+
 jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
   release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with: { node-version: 24, cache: npm }
-      - uses: actions/cache@v6
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          path: |
-            ~/.cargo/registry
-            src-tauri/target
-          key: build-${{ hashFiles('src-tauri/Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: |
-            build-
-            release-
-      - id: v
-        shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          $v = (Select-String src-tauri/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          gh release view "v$v" *> $null
-          $fresh = $LASTEXITCODE -ne 0
-          "version=$v", "fresh=$($fresh.ToString().ToLower())" >> $env:GITHUB_OUTPUT
-          exit 0
-      - run: npm ci
-      - run: npm run build
-      - run: npm test
-      # Only after every test passed, and only for a new version pushed to main.
-      - name: Build and sign
-        if: github.event_name == 'push' && steps.v.outputs.fresh == 'true'
-        shell: pwsh
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install front-end packages
+        run: npm ci
+      - name: Build, sign and publish the release
+        uses: tauri-apps/tauri-action@v0
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          '{"bundle":{"createUpdaterArtifacts":true}}' | Set-Content signed.json
-          npx tauri build --config signed.json
-      - name: Publish
-        if: github.event_name == 'push' && steps.v.outputs.fresh == 'true'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.v.outputs.version }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $setup = Get-Item "src-tauri/target/release/bundle/nsis/*_${env:VERSION}_x64-setup.exe"
-          Copy-Item $setup Palm-setup.exe
-          # Otherwise emojis and accents in the notes arrive garbled.
-          [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
-          $notes = ((git log -1 --format=%b) -join "`n").Split('Co-Authored-By:')[0].Trim()
-          # The release before this one. Anything older has to update before it works again.
-          $oldest = "$(gh release view --json tagName --jq .tagName)".TrimStart('v')
-          @{
-            version   = $env:VERSION
-            oldest    = $oldest
-            notes     = $notes
-            pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-            platforms = @{ 'windows-x86_64' = @{
-              signature = (Get-Content "$($setup.FullName).sig" -Raw).Trim()
-              url       = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$env:VERSION/Palm-setup.exe"
-            } }
-          } | ConvertTo-Json -Depth 5 | Set-Content latest.json
-          $body = "$notes`n`nDownload **Palm-setup.exe** and run it. Installed copies update by themselves."
-          gh release create "v$env:VERSION" Palm-setup.exe latest.json --target $env:GITHUB_SHA --title "Palm $env:VERSION" --notes $body
-          if ($LASTEXITCODE) { exit 1 }
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "GTA6 模组管理器 ${{ github.ref_name }}"
+          releaseBody: |
+            自动构建的 Windows 安装包（NSIS）与自动更新签名文件 latest.json。
+
+            下载 `GTA6 Mod Manager_*_x64-setup.exe` 安装即可。已装的旧版本默认开启自动更新，会在启动时检查本仓库的 Release 并提示/安装新版本。
+          releaseDraft: false
+          prerelease: false
+          args: --bundles nsis

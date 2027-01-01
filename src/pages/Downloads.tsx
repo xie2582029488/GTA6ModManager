@@ -1,7 +1,17 @@
 import { FolderOpen, Pause, Play, RotateCcw, X } from "lucide-react";
 import { ago, api, size, type Item } from "../api";
 import { Art, Button, Empty, Head, Tabs, useStore } from "../ui";
-import { t, tr } from "../i18n";
+import { t, en, tr } from "../i18n";
+
+/** Speeds the user may cap downloads at, in KB/s. 0: no limit. */
+const LIMITS: [kbps: number, name: string][] = [
+  [0, en("No speed limit")],
+  [500, en("500 KB/s")],
+  [1024, en("1 MB/s")],
+  [2048, en("2 MB/s")],
+  [5120, en("5 MB/s")],
+  [10240, en("10 MB/s")],
+];
 
 function left(i: Item) {
   if (!i.speed || !i.size) return "";
@@ -121,6 +131,18 @@ export function Downloads() {
         <Button icon={<FolderOpen size={16} />} onClick={() => void s.attempt(() => api.reveal(s.boot.settings.downloadDir))}>
           {t("Open folder")}
         </Button>
+        <select
+          value={String(s.boot.settings.downloadLimitKbps ?? 0)}
+          aria-label={t("Download speed limit")}
+          title={t("Download speed limit")}
+          onChange={(e) => void s.attempt(async () => s.setBoot(await api.saveSettings({ ...s.boot.settings, downloadLimitKbps: Number(e.target.value) })))}
+        >
+          {LIMITS.map(([kbps, name]) => (
+            <option key={kbps} value={kbps}>
+              {t(name)}
+            </option>
+          ))}
+        </select>
       </Head>
       <Tabs
         label={t("Show")}

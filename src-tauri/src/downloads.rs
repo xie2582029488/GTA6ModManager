@@ -63,6 +63,21 @@ const PAUSES: [u64; 2] = if cfg!(test) { [0, 0] } else { [2, 6] };
 const SLOW: &str = ", and Palm tried several times. Your connection to this site is slow or blocked. Retry later, or download the file in your browser and drop it on Palm's window.";
 /// Bytes that must arrive for a try to count as getting on.
 const PROGRESS: u64 = if cfg!(test) { 1 } else { 1 << 20 };
+/// Most bytes per second all downloads together may take, in KB/s. 0: no limit.
+static LIMIT_KBPS: AtomicU64 = AtomicU64::new(0);
+
+/// Sets the download speed cap (KB/s, 0 = no limit). Read at every chunk, so it works on running downloads too.
+pub fn set_limit(kbps: u64) {
+    LIMIT_KBPS.store(kbps, Ordering::Relaxed);
+}
+
+/// Holds a chunk back as long as the cap says: a chunk of N bytes takes N / limit seconds.
+async fn pace(bytes: usize) {
+    let kbps = LIMIT_KBPS.load(Ordering::Relaxed);
+    if kbps > 0 && bytes > 0 {
+        tokio::time::sleep(Duration::from_secs_f64(bytes as f64 / (kbps as f64 * 1024.0))).await;
+    }
+}
 /// Files from this size on are fetched over several connections at once when the host takes range requests.
 /// Smaller files fit through one connection in a moment, and their handshake is what takes the time.
 const PARALLEL_FROM: u64 = 4 << 20;
@@ -381,6 +396,7 @@ impl Downloads {
                     }
                 };
                 file.write_all(&chunk).await.context("Cannot write the download. Is the disk full?")?;
+                pace(chunk.len()).await;
                 have += chunk.len() as u64;
                 let dt = tick.elapsed();
                 if dt >= Duration::from_millis(300) {
@@ -526,6 +542,7 @@ impl Downloads {
                     let chunk = chunk.map_err(|e| PartErr::Lost(friendly(host, &e).to_string()))?;
                     let take = (s.want - s.have).min(chunk.len() as u64) as usize;
                     f.write_all(&chunk[..take]).await.map_err(|e| PartErr::Lost(format!("Cannot write the download. Is the disk full? {e}")))?;
+                    pace(take).await;
                     s.have += take as u64;
                     let now = got.fetch_add(take as u64, Ordering::SeqCst) + take as u64;
                     let mut m = mark.lock().unwrap();

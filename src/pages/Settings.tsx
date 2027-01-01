@@ -40,8 +40,15 @@ export const COLOURS = [
   ["mint", en("Mint")],
   ["sky", en("Sky")],
   ["silver", en("Silver")],
+  ["neon", en("Neon")],
+  ["aurora", en("Aurora")],
+  ["crimson", en("Crimson")],
+  ["ice", en("Ice")],
 ];
 /** How often a source's list is read again, in minutes. As kept in the settings and the core. */
+/** How long reading a source took this round, and whether that counts as slow. */
+const readTime = (ms?: number | null) =>
+  ms == null ? "" : ms >= 8000 ? ` · ${t("read in {s} s, slow", { s: (ms / 1000).toFixed(1) })}` : ` · ${t("read in {s} s", { s: (ms / 1000).toFixed(1) })}`;
 const READ_EVERY: [mins: number, name: string][] = [
   [15, en("Every 15 minutes")],
   [30, en("Every 30 minutes")],
@@ -431,7 +438,7 @@ export function SettingsPage() {
                 text={
                   <>
                     {tr(x.access)} <Link url={x.home}>{t("Visit site")}</Link>
-                    {state?.fetchedAt ? `. ${t("{n} mods, read {when}.", { n: state.count, when: ago(state.fetchedAt) })}` : ""}
+                    {state?.fetchedAt ? `. ${t("{n} mods, read {when}.", { n: state.count, when: ago(state.fetchedAt) })}` : ""}{readTime(state?.tookMs)}
                   </>
                 }
               >
@@ -458,7 +465,7 @@ export function SettingsPage() {
                 text={
                   <>
                     <span className="path">{x.home}</span>
-                    {state?.fetchedAt ? `. ${t("{n} mods, read {when}.", { n: state.count, when: ago(state.fetchedAt) })}` : why || `. ${tr(x.access)}`}
+                    {state?.fetchedAt ? `. ${t("{n} mods, read {when}.", { n: state.count, when: ago(state.fetchedAt) })}` : why || `. ${tr(x.access)}`}{readTime(state?.tookMs)}
                   </>
                 }
               >
@@ -492,6 +499,15 @@ export function SettingsPage() {
               <option value="zh">中文</option>
             </select>
           </Line>
+          <Line name={t("Interface scale")} text={t("Makes everything in the window larger or smaller.")}>
+            <select value={set.uiScale || "100"} onChange={(e) => void save({ uiScale: e.target.value })} aria-label={t("Interface scale")}>
+              {["90", "100", "110", "125", "150"].map((v) => (
+                <option key={v} value={v}>
+                  {v}%
+                </option>
+              ))}
+            </select>
+          </Line>
           <Line name={t("Colours")}>
             <div className="chips" role="group" aria-label={t("Colours")}>
               {COLOURS.map(([id, name]) => (
@@ -510,6 +526,12 @@ export function SettingsPage() {
           </Line>
           {toggle("sounds", t("Interface sounds"))}
           {toggle("reduceMotion", t("Reduce motion"))}
+          <Line name={t("Keep in the tray when the window is closed")} text={t("The tray icon brings the window back with a click; Quit there ends the program.")}>
+            <Switch on={set.tray ?? true} label={t("Keep in the tray when the window is closed")} onChange={(v) => void save({ tray: v })} />
+          </Line>
+          <Line name={t("Start GTA6 Mod Manager with Windows")} text={t("Only adds an entry to your own start-up list; turn it off here any time.")}>
+            <Switch on={!!set.autoStart} label={t("Start GTA6 Mod Manager with Windows")} onChange={(v) => void save({ autoStart: v })} />
+          </Line>
         </section>
       )}
 

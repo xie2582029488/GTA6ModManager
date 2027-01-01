@@ -74,6 +74,22 @@
   --accent: #d5d9e6;
   --accent-2: #9fa9c4;
 }
+[data-accent="neon"] {
+  --accent: #c06bff;
+  --accent-2: #ff6fd8;
+}
+[data-accent="aurora"] {
+  --accent: #43f0b0;
+  --accent-2: #58c7ff;
+}
+[data-accent="crimson"] {
+  --accent: #ff5d6c;
+  --accent-2: #ff9a5c;
+}
+[data-accent="ice"] {
+  --accent: #8fd8ff;
+  --accent-2: #c9e6ff;
+}
 
 * {
   box-sizing: border-box;

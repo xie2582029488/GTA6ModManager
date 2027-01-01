@@ -26,6 +26,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": [
       "nsis"
     ],
@@ -37,7 +38,7 @@
     ],
     "publisher": "孤独的狼 (GTA6 模组管理器)",
     "copyright": "Copyright (c) 2026 孤独的狼 · 基于开源项目 Palm（原作者及贡献者）· MIT License",
-    "homepage": "https://github.com/signup098ezxs/Palm",
+    "homepage": "https://github.com/xie2582029488/GTA6ModManager",
     "shortDescription": "GTA6 模组管理器：基于开源项目 Palm 二次开发的 GTA VI 模组管理器（作者：孤独的狼）",
     "windows": {
       "nsis": {
@@ -49,7 +50,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFBQTNGNEM1Q0JGNzAzNjcKUldSbkEvZkx4ZlNqcXIwQWtDUzYya2JEbFplTU5TS290WWtNT1huNXlJUGJmMGxRS0w5c2RMNDQK",
       "endpoints": [
-        "https://github.com/signup098ezxs/Palm/releases/latest/download/latest.json"
+        "https://github.com/xie2582029488/GTA6ModManager/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive"
