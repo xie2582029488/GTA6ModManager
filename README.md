@@ -9,7 +9,7 @@
 - **许可**：MIT（见 [LICENSE](LICENSE)）
 - **仓库**：<https://github.com/xie2582029488/GTA6ModManager>
 
-> 当前进度：1.1.4 为最新版本。从 0.9.0 起提供 **Windows 安装包（NSIS）与自动更新**，到 [Releases](https://github.com/xie2582029488/GTA6ModManager/releases) 下载安装包即可；已安装的旧版本启动时会检查本仓库的 Release 并提示更新（1.0.0 安装包已发布，1.1.4 的安装包与 Release 待下一轮打包发布）。
+> 当前进度：1.1.4 为最新版本。从 0.9.0 起提供 **Windows 安装包（NSIS）与自动更新**，到 [Releases](https://github.com/xie2582029488/GTA6ModManager/releases) 下载安装包即可；已安装的旧版本启动时会检查本仓库的 Release 并提示更新（1.1.4 已发布 Windows 安装包、签名文件与 latest.json）。
 
 ## 原作者声明
 
