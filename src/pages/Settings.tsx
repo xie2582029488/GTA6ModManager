@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Bug, Check, Copy, ExternalLink, EyeOff, FolderOpen, Plus, ShieldAlert, Skull, UserCheck } from "lucide-react";
+import { Bug, Check, Copy, ExternalLink, EyeOff, FolderOpen, Lightbulb, Plus, ShieldAlert, Skull, UserCheck } from "lucide-react";
 import { ago, api, day, versionText, pickFolder, pickLauncher, pickRunner, type Backup, type GitHub, type McpClient, type Settings } from "../api";
 import { Button, Head, Link, Modal, Restart, Switch, Tabs, useStore } from "../ui";
 import { MyReports } from "./Report";
@@ -763,6 +763,11 @@ export function SettingsPage() {
           <Line name={t("Original project source")} text={<span className="path">{PALM_REPO}</span>}>
             <Button icon={<ExternalLink size={15} />} onClick={() => void s.attempt(() => api.openUrl(PALM_REPO))}>
               {t("Original project source")}
+            </Button>
+          </Line>
+          <Line name={t("Suggest a feature")} text={t("Tell the developers what this manager is missing or what should work better. Your suggestion and setup go into one report you can read before sending.")}>
+            <Button icon={<Lightbulb size={15} />} onClick={() => s.suggest()}>
+              {t("Suggest a feature")}
             </Button>
           </Line>
           <Line name={t("Report a problem")} text={t("Palm adds its log and your setup. You see all of it first, and nothing is sent without your yes.")}>

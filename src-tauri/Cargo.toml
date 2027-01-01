@@ -1,6 +1,6 @@
 [package]
 name = "palm"
-version = "1.0.0"
+version = "1.1.4"
 edition = "2024"
 authors = ["孤独的狼"]
 license = "MIT"
@@ -36,7 +36,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
-tokio = { version = "1.54.2", features = ["rt-multi-thread", "fs", "io-util", "sync", "time", "macros"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "fs", "io-util", "sync", "time", "macros", "process"] }
 unrar = "0.5.8"
 webp-animation = { version = "0.10.0", features = ["static"] }
 zip = "9.9.0"

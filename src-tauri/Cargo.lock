@@ -2889,7 +2889,7 @@ dependencies = [
 
 [[package]]
 name = "palm"
-version = "1.0.0"
+version = "1.1.4"
 dependencies = [
  "aes",
  "anyhow",
@@ -4544,6 +4544,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",

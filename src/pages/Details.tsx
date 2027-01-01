@@ -194,7 +194,7 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
   const words = listed?.runners ?? here?.runners;
   const repo = mod?.repo;
   /** Its page lists versions, but only a person may download there. */
-  const byHand = !repo && (["gta6mods", "gta6modsfr", "libertycity", "vicemods", "vreone"].includes(mod?.source ?? "") || (mod?.source ?? "").startsWith("custom-"));
+  const byHand = !repo && (["gta6mods", "gta6modscn", "sixmods", "gta6modsfr", "libertycity", "vicemods", "vreone"].includes(mod?.source ?? "") || (mod?.source ?? "").startsWith("custom-"));
   /** aVIary names the files itself when a repository holds several mods. */
   const listsFiles = !repo && mod?.source === "aviary";
   /** Its description is read from its page, like a README. */

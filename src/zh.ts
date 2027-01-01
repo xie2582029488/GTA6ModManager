@@ -2046,6 +2046,7 @@ export const zh: Record<string, string> = {
   "Off until you turn it on. LibertyCity asks programs not to read its whole list. If you turn this on, Palm reads the whole GTA 6 section at first and every two weeks, otherwise only its newest pages, and the site may block it for you. Mods that another source has too are shown from there. Downloads come from the mod's own GitHub repository when its page names one. Otherwise you press Download on the page and Palm does the rest.": "默认关闭，由你开启。LibertyCity 要求程序不要读取它的完整列表。开启后，Palm 会在首次和每两周读取整个 GTA 6 分区，其余时间只读最新的几页，该站点可能会因此屏蔽你。其他来源也有的模组从那边显示。如果模组页面写了自己的 GitHub 仓库，下载就从那里来；否则你在页面上点「下载」，剩下的交给 Palm。",
   // —— 建议新功能 ——
   "Suggest a feature": "建议新功能",
+  "Tell the developers what this manager is missing or what should work better. Your suggestion and setup go into one report you can read before sending.": "告诉我们这个管理器还缺什么或哪里需要改进。你的建议和本机配置会整理成一份报告，发送前你可以先看内容。",
   "Thank you. Your idea was sent.": "谢谢，你的建议已发送。",
   "Send idea": "发送建议",
   "What would make Palm better? Only Palm's developer reads it.": "怎样能让 Palm 更好？只有 Palm 的开发者会看到。",

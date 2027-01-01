@@ -157,6 +157,13 @@ export type Settings = {
   aiBaseUrl?: string;
   aiApiKey?: string;
   aiModel?: string;
+  /** "auto" | "low" | "medium" | "high" */
+  aiReasoning?: string;
+  /** "ask" | "workspace" | "all" */
+  aiPermission?: string;
+  aiContextWindow?: number;
+  agentSkillsDirs?: string[];
+  agentMcpServers?: McpServer[];
   /** Community health summary JSON address. */
   communityHealthUrl?: string;
   /** Baidu's official free translation API AppID and key (fanyi-api.baidu.com). */
@@ -723,6 +730,13 @@ export const api = {
   communityContributionSave: (path: string) => invoke<string>("community_contribution_save", { path }),
   aiChat: (messages: AiMessage[], tools?: unknown[]) => invoke<any>("ai_chat", { messages, tools: tools ?? null }),
   aiTest: () => invoke<string>("ai_test"),
+  agentSkills: () => invoke<AgentSkill[]>("agent_skills"),
+  agentSkillRead: (path: string) => invoke<string>("agent_skill_read", { path }),
+  agentMcpProbe: (server: McpServer) => invoke<McpToolDef[]>("agent_mcp_probe", { server }),
+  agentMcpCall: (server: McpServer, tool: string, args: Record<string, unknown>) => invoke<any>("agent_mcp_call", { server, tool, arguments: args }),
+  agentWriteDocument: (args: { path: string; format?: string; title?: string; content?: string; rows?: string[][] }) => invoke<string>("agent_write_document", args),
+  agentReadFile: (path: string) => invoke<string>("agent_read_file", { path }),
+  agentRunCommand: (command: string, cwd?: string) => invoke<string>("agent_run_command", { command, cwd: cwd ?? null }),
   notify: (title: string, body: string) => invoke<void>("notify", { title, body }),
   trayUpdate: (updates: number, active: number, paused: boolean) => invoke<void>("tray_update", { updates, active, paused }),
 };
@@ -793,7 +807,7 @@ export const CATEGORIES: Record<string, string> = {
   other: en("Other"),
   unsorted: en("Other"),
 };
-export const SOURCES: Record<string, string> = { portwatch: "PortWatch", github: "GitHub", gta6mods: "GTA6-Mods.io", gta6modsfr: "GTA6-Mods.fr", gtahub: "GTAHub", aviary: "aVIary", libertycity: "LibertyCity", vicemods: "ViceMods", vreone: "Vre+", link: en("Your link"), file: en("From your PC") };
+export const SOURCES: Record<string, string> = { portwatch: "PortWatch", github: "GitHub", gta6mods: "GTA6-Mods.io", gta6modscn: "GTA6Mods.cn", sixmods: "SixMods", gta6modsfr: "GTA6-Mods.fr", gtahub: "GTAHub", aviary: "aVIary", libertycity: "LibertyCity", vicemods: "ViceMods", vreone: "Vre+", link: en("Your link"), file: en("From your PC") };
 export const VISE = "github:letilav0/vise";
 export const VICEHOOK = "github:0x000null/vicehook";
 /** "0.7.6 · 428925b": the commit tells a self-built copy from an official one. */
@@ -825,3 +839,7 @@ export type AiMessage = {
   tool_call_id?: string;
   name?: string;
 };
+
+export type McpServer = { name: string; command: string; args: string[]; env?: Record<string, string> };
+export type AgentSkill = { name: string; description: string; path: string; dir: string };
+export type McpToolDef = { name: string; description?: string; inputSchema?: Record<string, unknown> };

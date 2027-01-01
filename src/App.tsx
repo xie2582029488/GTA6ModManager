@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Bot, Boxes, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, Lightbulb, ScrollText, Layers, Minus, Package as PackageIcon, Play, Search, Settings as Gear, Square, TriangleAlert, X } from "lucide-react";
+import { Bot, Boxes, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, ScrollText, Layers, Minus, Package as PackageIcon, Play, Search, Settings as Gear, Square, TriangleAlert, X } from "lucide-react";
 import { api, MOD_FILES, pickLauncher, unread, versionText, type Boot, type Catalogue, type Chat, type Draft, type Installed, type Item, type Mail, type Stars, type Updates, type Word, VICEHOOK, VISE } from "./api";
 import { again, useInstaller, type Failed } from "./install";
 import { usePacks } from "./packs";
@@ -975,10 +975,6 @@ export function App() {
                 {!!answers && <i aria-label={tn(answers, "1 new answer", "{n} new answers")}>{answers}</i>}
               </button>
             )}
-            <button type="button" aria-label={t("Suggest a feature")} title={t("Suggest a feature")} onClick={store.suggest}>
-              <Lightbulb size={21} />
-              {wide && <span>{t("Suggest a feature")}</span>}
-            </button>
             <button type="button" aria-label={t("FAQ")} title={`${t("FAQ")}: ${t("Help and answers to common questions")}`} aria-current={page === "help" && !mod ? "page" : undefined} onClick={() => {
                 if (page !== "help" || mod) play("nav");
                 store.go("help");

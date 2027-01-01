@@ -6,6 +6,16 @@ use serde_json::{Value, json};
 
 use crate::app::App;
 
+async fn post_json(client: &reqwest::Client, url: &str, key: &str, body: Value) -> reqwest::Result<reqwest::Response> {
+    client
+        .post(url)
+        .bearer_auth(key)
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .send()
+        .await
+}
+
 pub async fn chat(s: &App, messages: Vec<Value>, tools: Vec<Value>) -> Result<Value> {
     let set = s.settings();
     ensure!(!set.ai_api_key.trim().is_empty(), "还没有配置 AI 的 API Key：点页面右上角「AI 配置」，选择服务商并填入 API Key。");
@@ -24,17 +34,27 @@ pub async fn chat(s: &App, messages: Vec<Value>, tools: Vec<Value>) -> Result<Va
         body["tools"] = Value::Array(tools);
         body["tool_choice"] = json!("auto");
     }
+    let effort = set.ai_reasoning.trim().to_lowercase();
+    let with_effort = matches!(effort.as_str(), "low" | "medium" | "high");
+    if with_effort {
+        body["reasoning_effort"] = json!(effort);
+    }
     let client = crate::net::long_client()?;
-    let resp = client
-        .post(&url)
-        .bearer_auth(set.ai_api_key.trim())
-        .header("Content-Type", "application/json")
-        .json(&body)
-        .send()
+    let key = set.ai_api_key.trim().to_string();
+    let mut resp = post_json(&client, &url, &key, body.clone())
         .await
         .map_err(|e| anyhow::anyhow!("请求 AI 服务失败：{e}"))?;
-    let status = resp.status();
-    let text = resp.text().await.unwrap_or_default();
+    let mut status = resp.status();
+    let mut text = resp.text().await.unwrap_or_default();
+    // Some OpenAI-compatible providers reject unknown fields such as reasoning_effort. Retry once without it.
+    if with_effort && matches!(status.as_u16(), 400 | 404 | 422) && text.to_lowercase().contains("reasoning") {
+        body.as_object_mut().map(|o| o.remove("reasoning_effort"));
+        resp = post_json(&client, &url, &key, body)
+            .await
+            .map_err(|e| anyhow::anyhow!("请求 AI 服务失败：{e}"))?;
+        status = resp.status();
+        text = resp.text().await.unwrap_or_default();
+    }
     if !status.is_success() {
         let msg = serde_json::from_str::<Value>(&text)
             .ok()

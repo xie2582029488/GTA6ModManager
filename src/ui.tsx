@@ -615,7 +615,7 @@ export const isUnseen = (m: Listed) => isNew(m) && Date.parse(m.listed!) > seenA
 export const markSeen = () => localStorage.setItem(SEEN, String(Date.now()));
 
 /** Two letters per source, so a tile names its source without a line of text. */
-export const SOURCE_MARK: Record<string, string> = { portwatch: "PW", github: "GH", gta6mods: "IO", gta6modsfr: "FR", gtahub: "GT", aviary: "AV", libertycity: "LC", vicemods: "VM", vreone: "VR", link: "LN", file: "PC" };
+export const SOURCE_MARK: Record<string, string> = { portwatch: "PW", github: "GH", gta6mods: "IO", gta6modscn: "G6", sixmods: "SX", gta6modsfr: "FR", gtahub: "GT", aviary: "AV", libertycity: "LC", vicemods: "VM", vreone: "VR", link: "LN", file: "PC" };
 export function SourceMark({ id }: { id: string }) {
   const name = t(SOURCES[id] ?? id);
   return (

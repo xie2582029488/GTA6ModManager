@@ -167,7 +167,7 @@ pub async fn test_sources(client: &reqwest::Client, mirrors: &[String], sample: 
             let mut ok = false;
             let mut kbps = 0u64;
             let work = async {
-                let resp = client.get(&url).header("Range", "bytes=0-131071").send().await.ok()?;
+                let resp = client.get(&url).header("Range", "bytes=0-524287").send().await.ok()?;
                 let code = resp.status().as_u16();
                 if code != 200 && code != 206 {
                     return None;
@@ -179,7 +179,7 @@ pub async fn test_sources(client: &reqwest::Client, mirrors: &[String], sample: 
                 let bytes = resp.bytes().await.ok()?;
                 (!bytes.is_empty()).then_some(bytes.len())
             };
-            let got = tokio::time::timeout(Duration::from_secs(9), work).await.ok().flatten();
+            let got = tokio::time::timeout(Duration::from_secs(12), work).await.ok().flatten();
             let ms = started.elapsed().as_millis() as u64;
             if let Some(n) = got {
                 ok = true;
@@ -197,10 +197,10 @@ pub async fn test_sources(client: &reqwest::Client, mirrors: &[String], sample: 
     list.sort_by_key(|(i, _)| *i);
     list.into_iter().map(|(_, v)| v).collect()
 }
-/// How long one source gets to answer a tiny probe with the first bytes of the file.
-const PROBE_TIMEOUT: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(7) };
-/// The first kilobyte is enough to tell a working mirror from an error page or a dead one.
-const PROBE_RANGE: &str = "bytes=0-1023";
+/// How long one source gets to send its throughput sample.
+const PROBE_TIMEOUT: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(4) };
+/// 256 KB is enough to tell a fast mirror from one that only answers quickly and then trickles.
+const PROBE_BYTES: usize = 256 << 10;
 
 /// A github.com release file: the kind of address mirrors can carry.
 fn is_github_release(url: &str) -> bool {
@@ -215,12 +215,12 @@ fn mirror_urls(url: &str) -> Vec<String> {
     mirror_list().iter().map(|m| format!("{m}{url}")).collect()
 }
 
-/// Ask one address for the first kilobyte and wait until some of it actually arrives.
-/// A mirror that answers with headers and then stalls must not win the race.
-async fn probe(client: &reqwest::Client, url: &str) -> Option<Duration> {
+/// Ask one address for up to 256 KB and measure the actual throughput in bytes per second.
+/// Headers alone, or a mirror that answers and then stalls, do not count as fast.
+async fn probe(client: &reqwest::Client, url: &str) -> Option<u64> {
     let started = Instant::now();
     let work = async {
-        let resp = client.get(url).header("Range", PROBE_RANGE).send().await.ok()?;
+        let resp = client.get(url).header("Range", format!("bytes=0-{}", PROBE_BYTES - 1)).send().await.ok()?;
         let code = resp.status().as_u16();
         if code != 200 && code != 206 {
             return None;
@@ -230,14 +230,20 @@ async fn probe(client: &reqwest::Client, url: &str) -> Option<Duration> {
             return None;
         }
         let mut body = resp.bytes_stream();
-        let first = body.next().await?.ok()?;
-        if first.is_empty() {
-            return None;
+        let mut got = 0usize;
+        while got < PROBE_BYTES {
+            let Some(chunk) = body.next().await else { break };
+            let chunk = chunk.ok()?;
+            if chunk.is_empty() {
+                break;
+            }
+            got += chunk.len();
         }
-        Some(())
+        (got > 0).then_some(got)
     };
-    tokio::time::timeout(PROBE_TIMEOUT, work).await.ok()??;
-    Some(started.elapsed())
+    let got = tokio::time::timeout(PROBE_TIMEOUT, work).await.ok()??;
+    let ms = started.elapsed().as_millis().max(1) as u64;
+    Some(got as u64 * 1000 / ms)
 }
 
 /// Sets the download speed cap (KB/s, 0 = no limit). Read at every chunk, so it works on running downloads too.
@@ -254,11 +260,12 @@ async fn pace(bytes: usize) {
 }
 /// Files from this size on are fetched over several connections at once when the host takes range requests.
 /// Smaller files fit through one connection in a moment, and their handshake is what takes the time.
-const PARALLEL_FROM: u64 = 4 << 20;
-/// How many connections at once, at most.
-const PARALLEL_PARTS: u64 = 4;
+/// GitHub release files from this size on use several connections at once.
+const PARALLEL_FROM: u64 = 2 << 20;
+/// How many connections at once, at most. Eight connections turn a 100 KB/s per-connection mirror into a usable speed.
+const PARALLEL_PARTS: u64 = 8;
 /// The smallest share worth a connection of its own.
-const PART_LEAST: u64 = 1 << 20;
+const PART_LEAST: u64 = 512 << 10;
 
 pub type Notify = Box<dyn Fn(&[Item]) + Send + Sync>;
 
@@ -500,8 +507,10 @@ impl Downloads {
         }
     }
 
-    /// Pick the quickest answer for a GitHub release file: github.com itself or any working mirror.
-    /// None for every other host (used as it is) and when nothing answered (left to the direct + API route).
+    /// Pick the fastest source for a GitHub release file by real throughput: github.com itself or any
+    /// working mirror. All candidates send their first 256 KB at the same time, so a mirror that answers
+    /// quickly but trickles does not beat a steadier one. None for every other host (used as it is) and
+    /// when nothing answered (left to the direct + API route).
     /// In mirror-only mode only mirrors are tried and an error is returned when none answers.
     async fn pick_source(&self, item: &Item) -> Result<Option<String>> {
         if !is_github_release(&item.url) {
@@ -513,23 +522,34 @@ impl Downloads {
         }
         let mirrors = mirror_urls(&item.url);
         let candidates: Vec<String> = if mode == 2 { mirrors.clone() } else { std::iter::once(item.url.clone()).chain(mirrors.iter().cloned()).collect() };
+        let started = Instant::now();
         let mut set = tokio::task::JoinSet::new();
         for url in candidates {
             let client = self.net.client.clone();
             set.spawn(async move {
-                let took = probe(&client, &url).await;
-                (url, took)
+                let speed = probe(&client, &url).await;
+                (url, speed)
             });
         }
-        while let Some(done) = set.join_next().await {
-            if let Ok((url, Some(took))) = done {
-                set.abort_all();
-                let mirror = url != item.url;
-                let at = reqwest::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
-                let which = if mirror { format!("mirror {at}") } else { format!("direct {at}") };
-                self.say(item, &format!("source picked in {} ms: {which}", took.as_millis()));
-                return Ok(Some(url));
+        let mut best: Option<(String, u64)> = None;
+        let collect = async {
+            while let Some(done) = set.join_next().await {
+                if let Ok((url, Some(speed))) = done {
+                    if best.as_ref().is_none_or(|(_, s)| speed > *s) {
+                        best = Some((url, speed));
+                    }
+                }
             }
+        };
+        // Give every candidate the same probe window; slower-than-deadline ones cannot win.
+        let _ = tokio::time::timeout(PROBE_TIMEOUT + Duration::from_millis(400), collect).await;
+        set.abort_all();
+        if let Some((url, speed)) = best {
+            let mirror = url != item.url;
+            let at = reqwest::Url::parse(&url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default();
+            let which = if mirror { format!("mirror {at}") } else { format!("direct {at}") };
+            self.say(item, &format!("source picked in {} ms: {which} (~{} KB/s)", started.elapsed().as_millis(), speed / 1024));
+            return Ok(Some(url));
         }
         if mode == 2 {
             anyhow::bail!("当前设为「仅用 GitHub 镜像」，但所有镜像都没有响应。换一个镜像，或在设置 → 下载与网络 里改回「自动」或「直连优先」。");

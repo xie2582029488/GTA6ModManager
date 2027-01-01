@@ -2041,6 +2041,7 @@ export const de: Record<string, string> = {
   "VISE's vise-luau.asi is missing or off": "VISEs vise-luau.asi fehlt oder ist aus",
   // Suggest a feature
   "Suggest a feature": "Idee vorschlagen",
+  "Tell the developers what this manager is missing or what should work better. Your suggestion and setup go into one report you can read before sending.": "Sag den Entwicklern, was diesem Manager fehlt oder besser funktionieren sollte. Dein Vorschlag und dein Setup landen in einem Bericht, den du vor dem Senden lesen kannst.",
   "Thank you. Your idea was sent.": "Danke. Deine Idee wurde gesendet.",
   "Send idea": "Idee senden",
   "What would make Palm better? Only Palm's developer reads it.": "Was würde Palm besser machen? Nur Palms Entwickler liest es.",

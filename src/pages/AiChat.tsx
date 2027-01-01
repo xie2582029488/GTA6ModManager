@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, ChevronDown, ChevronRight, Loader2, Send, Settings2, Sparkles, Trash2, Wrench } from "lucide-react";
-import { api, type AiMessage, type AiToolCall } from "../api";
+import { Bot, Brain, ChevronDown, ChevronRight, Gauge, Loader2, Plug, Send, Settings2, Shield, Sparkles, Trash2, Wrench } from "lucide-react";
+import { api, type AgentSkill, type AiMessage, type AiToolCall, type McpServer, type McpToolDef } from "../api";
 import { Button, Head, useStore } from "../ui";
 import { fields, setValue } from "../ini";
 import { said } from "../modtext";
 
 const STORE = "palm.aichat.v2";
-const MAX_ROUNDS = 8;
+const MAX_ROUNDS = 16;
 
 type Step = { name: string; args: string; result: string };
 type Turn = { user: string; assistant: string; steps: Step[]; error?: string };
@@ -31,14 +31,18 @@ const PROVIDERS = [
   { id: "custom", name: "自定义 OpenAI 兼容接口", base: "", model: "" },
 ];
 
-const SYSTEM = `你是「GTA6 模组管理器」（作者：孤独的狼）内置的 AI 助手，可以用工具直接操作这台电脑上的管理器。
-你可以：在模组市场搜索模组、查看模组详情与兼容性、安装模组、启用或禁用已装模组、修改模组按键、翻译文本、查看运行日志与问题、列出并应用配置档、打开软件页面、查看当前状态。
+const SYSTEM = `你是「GTA6 模组管理器」（作者：孤独的狼）内置的 AI Agent，不只是聊天助手：你可以自己规划步骤、连续调用工具，直接操作这台电脑上的管理器，直到把用户的任务真正做完。
+你可以：在模组市场搜索模组、查看详情与兼容性、安装模组、启用或禁用已装模组、修改按键、翻译文本、查看日志与问题、列出并应用配置档、打开软件页面、查看当前状态；还可以扫描并阅读外部 Skill（list_skills / read_skill）、调用用户配置的外部 MCP 工具（mcp_*）、创建 Markdown/CSV/XLSX/DOCX/HTML 文件（write_document）、读取本地文本文件（read_file）、在允许的权限档位下执行 PowerShell 命令（run_command）、查询上下文用量（context_usage）。
 规则：
 1. 涉及事实与操作时必须先调用工具，不要凭空编造模组名、版本、状态或按键。
-2. 用户说「帮我装个最流畅的画质模组」之类模糊请求时：先 search_mods 搜索相关模组（如画质/graphics/reshade/dlss/fsr/fps/performance），结合简介、评分与是否已安装挑出最合适的一个，再调用 install_mod。
-3. 修改按键前先用 get_mod_details 或 list_installed_mods 查清模组与按键动作名，再调用 change_key；按键名可用 F1–F12、字母数字或 Ctrl+Alt+G 这种组合。
-4. 安装、启停、改键后，用一两句简体中文告诉用户做了什么、结果如何；失败时说明原因与下一步。
-5. 回答简洁、直接，使用简体中文。`;
+2. 面向目标自己拆解步骤，能连续完成就连续调用工具，不要停在“我可以帮你……”；直到结果已验证再汇报。
+3. 用户说「帮我装个最流畅的画质模组」之类模糊请求时：先 search_mods 搜索相关模组（如画质/graphics/reshade/dlss/fsr/fps/performance），结合简介、评分与是否已安装挑出最合适的一个，再调用 install_mod。
+4. 修改按键前先用 get_mod_details 或 list_installed_mods 查清模组与按键动作名，再调用 change_key；按键名可用 F1–F12、字母数字或 Ctrl+Alt+G 这种组合。
+5. 用户要表格或文档时，用 write_document 真正生成文件（表格用 xlsx/csv + rows 二维数组，文档用 md/docx + content/标题），并告诉用户保存路径。
+6. 用户要求使用某个外部技能或服务时，先用 list_skills 找到对应 Skill 并用 read_skill 读取其完整说明，再按说明执行；需要外部 MCP 时使用对应的 mcp_* 工具。
+7. 如果工具返回权限不足、用户拒绝、文件不存在或命令失败，如实说明并给出下一步，不假装成功。
+8. 安装、启停、改键、写文件、执行命令后，用一两句简体中文告诉用户做了什么、保存到哪里、结果如何。
+9. 回答简洁、直接，使用简体中文。`;
 
 const TOOLS = [
   {
@@ -115,6 +119,80 @@ const TOOLS = [
   },
 ];
 
+const AGENT_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "list_skills",
+      description: "列出这台电脑上可用的外部 Skill（SKILL.md 技能包），返回名称、简介与文件路径。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_skill",
+      description: "读取某个外部 Skill 的完整说明（SKILL.md 或其目录内的参考文档）。先 list_skills 获取 path。",
+      parameters: { type: "object", properties: { path: { type: "string", description: "Skill 文件路径（由 list_skills 返回）" } }, required: ["path"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "write_document",
+      description: "把内容保存成真正的文件：支持 xlsx（Excel 表格，需 rows 二维数组）、csv（需 rows）、docx（Word 文档）、md、html、txt、json。相对路径会保存到管理器数据目录的「AI文件」文件夹；表格的标题可作为工作表名。",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "保存路径或文件名（例如 模组清单.xlsx）" },
+          format: { type: "string", enum: ["xlsx", "csv", "docx", "md", "html", "txt", "json"], description: "文件格式，可省略并由扩展名推断" },
+          title: { type: "string", description: "文档标题 / 表格工作表名" },
+          content: { type: "string", description: "文档正文（Markdown 文本，段落换行）" },
+          rows: { type: "array", items: { type: "array", items: { type: "string" } }, description: "表格数据，第一行通常是表头" },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_file",
+      description: "读取本地文本文件内容（最大 512 KB），用于分析配置、日志或生成资料。",
+      parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "run_command",
+      description: "在 PowerShell 中执行一条命令（最长 60 秒），用于安装工具、检查系统或处理文件。只在权限档位允许时可用；只许管理区内档位会被拒绝。",
+      parameters: { type: "object", properties: { command: { type: "string" }, cwd: { type: "string", description: "工作目录，可省略" } }, required: ["command"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "context_usage",
+      description: "查询当前对话的上下文用量：估算已用 tokens、上下文窗口大小、剩余空间与上次 API 实际用量。",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+];
+
+const estimateTokens = (text: string) => {
+  let ascii = 0;
+  let other = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code < 128) ascii++;
+    else other++;
+  }
+  return Math.ceil(ascii / 4 + other * 1.1);
+};
+
+const fmtTok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
+
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 export function AiChat() {
@@ -132,7 +210,81 @@ export function AiChat() {
   const [apiKey, setApiKey] = useState(set.aiApiKey ?? "");
   const [cfgBusy, setCfgBusy] = useState("");
   const [openSteps, setOpenSteps] = useState<Record<number, boolean>>({});
+  const [reasoning, setReasoning] = useState(set.aiReasoning ?? "auto");
+  const [permission, setPermission] = useState(set.aiPermission ?? "ask");
+  const [contextWindow, setContextWindow] = useState(set.aiContextWindow || 64000);
+  const [skillsDirs, setSkillsDirs] = useState((set.agentSkillsDirs ?? []).join("\n"));
+  const [mcpText, setMcpText] = useState(JSON.stringify(set.agentMcpServers ?? [], null, 2));
+  const [skills, setSkills] = useState<AgentSkill[]>([]);
+  const [mcpList, setMcpList] = useState<{ server: McpServer; tool: McpToolDef; fnName: string }[]>([]);
+  const [mcpNotes, setMcpNotes] = useState<string[]>([]);
+  const [agentBusy, setAgentBusy] = useState("");
+  const [approval, setApproval] = useState<{ name: string; args: string; resolve: (ok: boolean) => void } | null>(null);
+  const [showUsage, setShowUsage] = useState(false);
+  const [usage, setUsage] = useState<{ prompt?: number; completion?: number; total?: number }>({});
   const endRef = useRef<HTMLDivElement>(null);
+
+  const loadSkills = async () => {
+    try {
+      setSkills(await api.agentSkills());
+    } catch {
+      setSkills([]);
+    }
+  };
+  const loadMcp = async (servers: McpServer[]) => {
+    const all: { server: McpServer; tool: McpToolDef; fnName: string }[] = [];
+    const notes: string[] = [];
+    let idx = 0;
+    for (const srv of servers) {
+      if (!srv || !srv.name || !srv.command) continue;
+      try {
+        const tools = await api.agentMcpProbe(srv);
+        for (const tool of tools) {
+          const clean = tool.name.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);
+          all.push({ server: srv, tool, fnName: `mcp_${idx++}_${clean}`.slice(0, 64) });
+        }
+        notes.push(`${srv.name}：已连接，${tools.length} 个工具`);
+      } catch (e) {
+        notes.push(`${srv.name}：连接失败 — ${String(e).slice(0, 160)}`);
+      }
+    }
+    setMcpList(all);
+    setMcpNotes(notes);
+  };
+  useEffect(() => {
+    void loadSkills();
+    void loadMcp(set.agentMcpServers ?? []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const askApproval = (name: string, args: Record<string, unknown>) =>
+    new Promise<boolean>((resolve) => setApproval({ name, args: clip(JSON.stringify(args, null, 2), 1600), resolve }));
+  const approve = (ok: boolean) => {
+    const cur = approval;
+    setApproval(null);
+    cur?.resolve(ok);
+  };
+
+  const dynamicTools = useMemo(() => {
+    const fromMcp = mcpList.map(({ server, tool, fnName }) => ({
+      type: "function",
+      function: {
+        name: fnName,
+        description: `[外部 MCP · ${server.name}] ${tool.description ?? tool.name}`,
+        parameters: tool.inputSchema && Object.keys(tool.inputSchema).length ? tool.inputSchema : { type: "object", properties: {} },
+      },
+    }));
+    return [...TOOLS, ...AGENT_TOOLS, ...fromMcp];
+  }, [mcpList]);
+
+  const contextInfo = () => {
+    const win = Math.max(4000, Number(contextWindow) || 64000);
+    const systemTokens = estimateTokens(SYSTEM);
+    const messageTokens = llm.reduce((n, m) => n + estimateTokens((m.content ?? "") + (m.tool_calls ? JSON.stringify(m.tool_calls) : "")) + 6, 0);
+    const toolTokens = estimateTokens(JSON.stringify(dynamicTools));
+    const used = systemTokens + messageTokens + toolTokens;
+    return { window: win, systemTokens, messageTokens, toolTokens, used, remaining: Math.max(0, win - used), percent: Math.min(100, Math.round((used / win) * 100)), lastApi: usage };
+  };
 
   useEffect(() => {
     localStorage.setItem(STORE, JSON.stringify({ llm, turns } satisfies Saved));
@@ -144,16 +296,66 @@ export function AiChat() {
     setBaseUrl(set.aiBaseUrl ?? "https://api.deepseek.com/v1");
     setModel(set.aiModel ?? "deepseek-chat");
     setApiKey(set.aiApiKey ?? "");
-  }, [set.aiBaseUrl, set.aiModel, set.aiApiKey]);
+    setReasoning(set.aiReasoning ?? "auto");
+    setPermission(set.aiPermission ?? "ask");
+    setContextWindow(set.aiContextWindow || 64000);
+    setSkillsDirs((set.agentSkillsDirs ?? []).join("\n"));
+    setMcpText(JSON.stringify(set.agentMcpServers ?? [], null, 2));
+  }, [set.aiBaseUrl, set.aiModel, set.aiApiKey, set.aiReasoning, set.aiPermission, set.aiContextWindow, set.agentSkillsDirs, set.agentMcpServers]);
+
+  const parseMcpText = (text: string): McpServer[] => {
+    const raw = text.trim();
+    if (!raw) return [];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error("MCP 服务器 JSON 格式不正确");
+    }
+    const arr = Array.isArray(parsed) ? parsed : [parsed];
+    return arr.map((item, i) => {
+      const o = item as Record<string, unknown>;
+      if (!o || typeof o !== "object" || !String(o.name ?? "").trim() || !String(o.command ?? "").trim()) {
+        throw new Error(`第 ${i + 1} 个 MCP 服务器缺少 name 或 command`);
+      }
+      const args = Array.isArray(o.args) ? o.args.map((x) => String(x)) : [];
+      const env: Record<string, string> = {};
+      if (o.env && typeof o.env === "object") for (const [k, v] of Object.entries(o.env as Record<string, unknown>)) env[k] = String(v);
+      return { name: String(o.name).trim(), command: String(o.command).trim(), args, env };
+    });
+  };
 
   const saveConfig = async (): Promise<boolean> => {
     if (!baseUrl.trim() || !model.trim()) {
       s.toast("请填写接口地址和模型名", true);
       return false;
     }
+    let servers: McpServer[];
+    try {
+      servers = parseMcpText(mcpText);
+    } catch (e) {
+      s.toast(String(e), true);
+      return false;
+    }
+    const dirs = skillsDirs
+      .split(/\r?\n/)
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const win = Math.min(1000000, Math.max(4000, Number(contextWindow) || 64000));
     return s.attempt(async () => {
-      const b = await api.saveSettings({ ...s.boot.settings, aiBaseUrl: baseUrl.trim(), aiModel: model.trim(), aiApiKey: apiKey.trim() });
+      const b = await api.saveSettings({
+        ...s.boot.settings,
+        aiBaseUrl: baseUrl.trim(),
+        aiModel: model.trim(),
+        aiApiKey: apiKey.trim(),
+        aiReasoning: reasoning,
+        aiPermission: permission,
+        aiContextWindow: win,
+        agentSkillsDirs: dirs,
+        agentMcpServers: servers,
+      });
       s.setBoot(b);
+      await Promise.all([loadSkills(), loadMcp(servers)]);
     }, "AI 配置已保存");
   };
 
@@ -207,7 +409,93 @@ export function AiChat() {
   };
 
   const executeTool = async (name: string, args: Record<string, unknown>): Promise<unknown> => {
+    const perm = s.boot.settings.aiPermission ?? "ask";
+    if (name.startsWith("mcp_")) {
+      const hit = mcpList.find((x) => x.fnName === name);
+      if (!hit) return { error: "这个 MCP 工具当前不可用（外部 MCP 服务器可能未连接，或配置已变化）。" };
+      if (perm !== "all") {
+        const ok = await askApproval(name, args);
+        if (!ok) return { error: "用户拒绝执行这个外部 MCP 工具调用。" };
+      }
+      try {
+        const out = await api.agentMcpCall(hit.server, hit.tool.name, args);
+        return { server: hit.server.name, tool: hit.tool.name, result: out };
+      } catch (e) {
+        return { error: `外部 MCP 调用失败：${String(e)}` };
+      }
+    }
     switch (name) {
+      case "list_skills": {
+        try {
+          const list = await api.agentSkills();
+          setSkills(list);
+          return { count: list.length, skills: list.map((x) => ({ name: x.name, description: clip(x.description, 220), path: x.path })) };
+        } catch (e) {
+          return { error: `扫描外部 Skill 失败：${String(e)}` };
+        }
+      }
+      case "read_skill": {
+        const path = String(args.path ?? "").trim();
+        if (!path) return { error: "缺少 Skill 文件路径。" };
+        try {
+          const text = await api.agentSkillRead(path);
+          return { path, content: clip(text, 30000), truncated: text.length > 30000 };
+        } catch (e) {
+          return { error: String(e) };
+        }
+      }
+      case "write_document": {
+        const path = String(args.path ?? "").trim();
+        if (!path) return { error: "缺少保存路径。" };
+        if (perm === "ask") {
+          const ok = await askApproval(name, args);
+          if (!ok) return { error: "用户拒绝写入文件。" };
+        }
+        let rows: string[][] | undefined;
+        if (Array.isArray(args.rows)) {
+          rows = (args.rows as unknown[]).map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "")) : [String(r ?? "")]));
+        }
+        try {
+          const saved = await api.agentWriteDocument({
+            path,
+            format: typeof args.format === "string" ? args.format : undefined,
+            title: typeof args.title === "string" ? args.title : undefined,
+            content: typeof args.content === "string" ? args.content : undefined,
+            rows,
+          });
+          return { ok: true, path: saved, message: `文件已保存：${saved}` };
+        } catch (e) {
+          return { error: `保存文件失败：${String(e)}` };
+        }
+      }
+      case "read_file": {
+        const path = String(args.path ?? "").trim();
+        if (!path) return { error: "缺少文件路径。" };
+        try {
+          const text = await api.agentReadFile(path);
+          return { path, content: clip(text, 24000), truncated: text.length > 24000 };
+        } catch (e) {
+          return { error: String(e) };
+        }
+      }
+      case "run_command": {
+        const command = String(args.command ?? "").trim();
+        if (!command) return { error: "缺少要执行的命令。" };
+        if (perm === "workspace") return { error: "当前权限档位是「只许管理区内」，不能执行外部命令。请用户在 AI 配置里改为「按需确认」或「全部允许」。" };
+        if (perm === "ask") {
+          const ok = await askApproval(name, args);
+          if (!ok) return { error: "用户拒绝执行该命令。" };
+        }
+        try {
+          const out = await api.agentRunCommand(command, typeof args.cwd === "string" ? args.cwd : undefined);
+          return { command, output: clip(out, 16000), truncated: out.length > 16000 };
+        } catch (e) {
+          return { error: `命令执行失败：${String(e)}` };
+        }
+      }
+      case "context_usage": {
+        return contextInfo();
+      }
       case "search_mods": {
         const mods = s.catalogue?.mods ?? [];
         if (!mods.length) return { error: "模组目录还没有加载完，请稍后再试或先打开模组市场刷新。" };
@@ -412,9 +700,18 @@ export function AiChat() {
     let answer = "";
     let failure = "";
     const updateTurn = (patch: Partial<Turn>) => setTurns((t) => t.map((x, i) => (i === idx ? { ...x, ...patch } : x)));
+    const permNote = `\n\n当前权限档位：${
+      (s.boot.settings.aiPermission ?? permission) === "all"
+        ? "全部允许（写文件、命令与外部 MCP 无需逐次确认，谨慎执行）"
+        : (s.boot.settings.aiPermission ?? permission) === "workspace"
+          ? "只许管理区内（文件读写限制在管理器数据/游戏/模组/下载目录；外部 MCP 需确认；不能执行外部命令）"
+          : "按需确认（改动模组、写文件、执行命令与外部 MCP 调用前都会请用户确认）"
+    }。`;
+    const toolsNow = dynamicTools;
     try {
       for (let round = 0; round < MAX_ROUNDS; round++) {
-        const res = await api.aiChat([{ role: "system", content: SYSTEM }, ...next], TOOLS);
+        const res = await api.aiChat([{ role: "system", content: SYSTEM + permNote }, ...next], toolsNow);
+        if (res?.usage) setUsage({ prompt: res.usage.prompt_tokens, completion: res.usage.completion_tokens, total: res.usage.total_tokens });
         const msg = res?.choices?.[0]?.message;
         if (!msg) throw new Error(res?.error?.message || "AI 服务没有返回内容");
         const calls: AiToolCall[] = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
@@ -441,7 +738,17 @@ export function AiChat() {
           if (parseError) result = { error: parseError };
           else {
             try {
-              result = await executeTool(name, args);
+              const savedPerm = s.boot.settings.aiPermission ?? "ask";
+              const modChange = ["install_mod", "set_mod_enabled", "change_key", "apply_preset"].includes(name);
+              let denied = false;
+              if (savedPerm === "ask" && modChange) {
+                const ok = await askApproval(name, args);
+                if (!ok) {
+                  denied = true;
+                  result = { error: "用户拒绝执行该操作。" };
+                }
+              }
+              if (!denied) result = await executeTool(name, args);
             } catch (e) {
               result = { error: String(e) };
             }
@@ -452,7 +759,6 @@ export function AiChat() {
           setLlm(next);
           next = [...next, { role: "tool", tool_call_id: call.id, content: JSON.stringify(result) }];
         }
-        next = next;
         setLlm(next);
       }
       if (!answer) {
@@ -469,14 +775,19 @@ export function AiChat() {
   };
 
   const latestModel = set.aiModel || "deepseek-chat";
-  const suggestions = ["帮我找一个画质最好/最流畅的画质模组并安装", "列出已安装的模组，并告诉我哪些没启用", "查看最近的日志，有没有报错", "列出配置档，并说明每个配置档包含什么"];
+  const ctx = contextInfo();
+  const permLabel = permission === "all" ? "全部允许" : permission === "workspace" ? "只许管理区内" : "按需确认";
+  const suggestions = ["帮我找一个画质最好/最流畅的画质模组并安装", "列出已安装的模组，并告诉我哪些没启用", "查看最近的日志，有没有报错", "帮我做一份已装模组清单的 Excel 表格"];
 
   return (
     <>
-      <Head title="AI 助手" text="用你自己的 API Key 驱动：能搜索、安装、启停模组，修改按键，翻译文本与查看诊断。">
-        <span className="soft ai-model-tag">
-          <Sparkles size={14} /> {latestModel}
+      <Head title="AI 助手" text="真正的内置 AI Agent：可用外部 Skill / MCP、控制权限档位、推理强度与上下文用量，能安装模组、生成表格文档并执行任务。">
+        <span className="soft ai-model-tag" title={`推理强度：${reasoning === "auto" ? "自动" : reasoning} · 权限：${permLabel}`}>
+          <Sparkles size={14} /> {latestModel} · {permLabel}
         </span>
+        <button type="button" className="ai-ctx-chip" onClick={() => setShowUsage(true)} title="查看上下文用量详情">
+          <Gauge size={14} /> 上下文 {fmtTok(ctx.used)}/{fmtTok(ctx.window)} ({ctx.percent}%)
+        </button>
         <Button icon={<Settings2 size={15} />} onClick={() => setShowCfg((v) => !v)}>
           AI 配置
         </Button>
@@ -512,6 +823,59 @@ export function AiChat() {
               API Key
               <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-…" spellCheck={false} autoComplete="off" />
             </label>
+            <label className="field">
+              <span><Brain size={13} /> 推理强度</span>
+              <select value={reasoning} onChange={(e) => setReasoning(e.target.value)}>
+                <option value="auto">自动（兼容优先）</option>
+                <option value="low">低（更快）</option>
+                <option value="medium">中（平衡）</option>
+                <option value="high">高（更深思考）</option>
+              </select>
+              <small className="soft">{reasoning === "auto" ? "不额外发送 reasoning_effort，兼容所有服务商。" : "会发送 reasoning_effort；服务商不支持时自动去掉重试。"}</small>
+            </label>
+            <label className="field">
+              <span><Shield size={13} /> 权限档位</span>
+              <select value={permission} onChange={(e) => setPermission(e.target.value)}>
+                <option value="ask">按需确认（改动前弹窗确认）</option>
+                <option value="workspace">只许管理区内（限定目录）</option>
+                <option value="all">全部允许（不再逐次确认）</option>
+              </select>
+              <small className="soft">{permission === "all" ? "写任意路径、执行命令、外部 MCP 均不再询问，请只在你信任的模型下使用。" : permission === "workspace" ? "文件只能读写管理器数据/游戏/模组/下载目录，禁止执行外部命令；外部 MCP 仍需确认。" : "改动模组、写文件、执行命令、外部 MCP 调用前都会弹窗展示操作与参数。"}</small>
+            </label>
+            <label className="field">
+              上下文窗口（tokens）
+              <input type="number" min={4000} max={1000000} step={1000} value={contextWindow} onChange={(e) => setContextWindow(Number(e.target.value) || 64000)} />
+            </label>
+          </div>
+          <div className="ai-agent-cfg">
+            <label className="field">
+              <span><Sparkles size={13} /> 外部 Skills 目录（每行一个，留空则自动扫描常见目录）</span>
+              <textarea value={skillsDirs} rows={2} spellCheck={false} placeholder={"C:\\Users\\你的用户名\\Doubao\\skills\nC:\\Users\\你的用户名\\.agents\\skills"} onChange={(e) => setSkillsDirs(e.target.value)} />
+            </label>
+            <div className="row">
+              <Button busy={agentBusy === "skills"} onClick={() => void (async () => { setAgentBusy("skills"); await loadSkills(); setAgentBusy(""); s.toast("已重新扫描外部 Skills"); })()}>
+                扫描 Skills
+              </Button>
+              <small className="soft">已发现 {skills.length} 个外部 Skill{skills.length ? `：${skills.slice(0, 4).map((x) => x.name).join("、")}${skills.length > 4 ? "…" : ""}` : ""}</small>
+            </div>
+            <label className="field">
+              <span><Plug size={13} /> 外部 MCP 服务器（JSON 数组，stdio 启动；保存后会逐个连接并加载工具）</span>
+              <textarea
+                value={mcpText}
+                rows={4}
+                spellCheck={false}
+                className="mono"
+                placeholder={'[\n  {"name":"filesystem","command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","E:\\\\Games"]}\n]'}
+                onChange={(e) => setMcpText(e.target.value)}
+              />
+            </label>
+            {!!mcpNotes.length && (
+              <ul className="ai-mcp-notes">
+                {mcpNotes.map((n, i) => (
+                  <li key={i}>{n}</li>
+                ))}
+              </ul>
+            )}
           </div>
           <div className="row">
             <Button kind="main" busy={cfgBusy === "save"} onClick={() => void saveConfig().then((ok) => ok && setShowCfg(false))}>
@@ -520,7 +884,7 @@ export function AiChat() {
             <Button busy={cfgBusy === "test"} onClick={() => void testConfig()}>
               测试连接
             </Button>
-            <small className="soft">测试会真的发一条很短的消息确认 Key 与模型可用。</small>
+            <small className="soft">测试会真的发一条很短的消息确认 Key 与模型可用；外部 MCP 需要本机已安装对应命令（如 Node/npx 或 Python）。</small>
           </div>
         </section>
       )}
@@ -596,6 +960,48 @@ export function AiChat() {
           </Button>
         </div>
       </section>
+
+      {approval && (
+        <div className="ai-approve-back" role="dialog" aria-modal="true">
+          <div className="ai-approve">
+            <h3><Shield size={16} /> 需要你的确认</h3>
+            <p className="soft">AI 准备执行以下操作（当前权限档位：按需确认）：</p>
+            <div className="ai-approve-name">{approval.name}</div>
+            <pre>{approval.args}</pre>
+            <div className="row">
+              <Button kind="main" onClick={() => approve(true)}>
+                允许执行
+              </Button>
+              <Button onClick={() => approve(false)}>
+                拒绝
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showUsage && (
+        <div className="ai-approve-back" role="dialog" aria-modal="true" onClick={() => setShowUsage(false)}>
+          <div className="ai-approve" onClick={(e) => e.stopPropagation()}>
+            <h3><Gauge size={16} /> 上下文用量</h3>
+            <table className="ai-usage-table">
+              <tbody>
+                <tr><td>系统提示与 Agent 规则</td><td>{ctx.systemTokens} tokens</td></tr>
+                <tr><td>当前对话（{llm.length} 条消息）</td><td>{ctx.messageTokens} tokens</td></tr>
+                <tr><td>工具定义（{dynamicTools.length} 个工具）</td><td>{ctx.toolTokens} tokens</td></tr>
+                <tr><td><b>估算已用 / 上限</b></td><td><b>{ctx.used} / {ctx.window} tokens（{ctx.percent}%）</b></td></tr>
+                <tr><td>剩余可用</td><td>{ctx.remaining} tokens</td></tr>
+                {!!usage.prompt && <tr><td>上次 API 实际 prompt_tokens</td><td>{usage.prompt} tokens</td></tr>}
+                {!!usage.total && <tr><td>上次 API 实际 total_tokens</td><td>{usage.total} tokens</td></tr>}
+              </tbody>
+            </table>
+            <p className="soft">估算按英文 4 字符 ≈ 1 token、中文 1 字 ≈ 1.1 token 计算；实际用量以服务商返回为准。工具：{skills.length} 个 Skill · {mcpList.length} 个外部 MCP 工具。</p>
+            <div className="row">
+              <Button onClick={() => setShowUsage(false)}>关闭</Button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

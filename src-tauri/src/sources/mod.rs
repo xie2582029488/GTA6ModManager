@@ -8,7 +8,9 @@ pub mod forge;
 pub mod gallery;
 mod github;
 pub mod gta6mods;
+pub mod gta6modscn;
 pub mod gta6modsfr;
+pub mod sixmods;
 pub mod gtahub;
 pub mod jsonlist;
 mod portwatch;
@@ -140,6 +142,8 @@ pub fn all() -> Vec<Box<dyn Source>> {
         Box::new(portwatch::PortWatch),
         Box::new(github::GitHub),
         Box::new(gta6mods::Gta6Mods),
+        Box::new(gta6modscn::Gta6ModsCn),
+        Box::new(sixmods::SixMods),
         Box::new(gtahub::GtaHub),
         Box::new(aviary::Aviary),
         Box::new(gta6modsfr::Gta6ModsFr),
@@ -183,7 +187,7 @@ pub fn tool(m: &ModInfo) -> Option<&'static str> {
 
 /// A site with GTA VI mod pages of its own. GitHub search finds any repository, and a pasted link anything.
 pub fn is_mod_site(id: &str) -> bool {
-    ["portwatch", "gta6mods", "gta6modsfr", aviary::ID, boards::LIBERTY, boards::VICE, jsonlist::VREONE].contains(&id) || id.starts_with(jsonlist::CUSTOM)
+    ["portwatch", "gta6mods", "gta6modscn", "sixmods", "gta6modsfr", aviary::ID, boards::LIBERTY, boards::VICE, jsonlist::VREONE].contains(&id) || id.starts_with(jsonlist::CUSTOM)
 }
 
 /// Whether `page` is where the site lists the mod with this uid. For sites whose uids are not a repository.
@@ -191,6 +195,8 @@ pub fn is_page_of(uid: &str, page: &str) -> bool {
     let Some((id, name)) = uid.split_once(':').filter(|(_, n)| !n.is_empty()) else { return false };
     match id {
         gta6mods::ID => page.strip_prefix(gta6mods::PAGES) == Some(name),
+        gta6modscn::ID => page.strip_prefix(gta6modscn::PAGES) == Some(name),
+        sixmods::ID => page.strip_prefix(sixmods::PAGES) == Some(name),
         gta6modsfr::ID => page.strip_prefix(gta6modsfr::PAGES).and_then(|p| p.strip_suffix('/')) == Some(name),
         aviary::ID => page.strip_prefix(aviary::PAGES).and_then(|p| p.strip_suffix('/')) == Some(name),
         // Its addresses go on with the mod's name, which can change.
@@ -202,7 +208,7 @@ pub fn is_page_of(uid: &str, page: &str) -> bool {
 
 /// Lists its mods without a repository; only a person may download the files there.
 pub fn by_hand(id: &str) -> bool {
-    [gta6mods::ID, gta6modsfr::ID, boards::LIBERTY, boards::VICE, jsonlist::VREONE].contains(&id) || id.starts_with(jsonlist::CUSTOM)
+    [gta6mods::ID, gta6modscn::ID, sixmods::ID, gta6modsfr::ID, boards::LIBERTY, boards::VICE, jsonlist::VREONE].contains(&id) || id.starts_with(jsonlist::CUSTOM)
 }
 
 /// What the page of a mod without a repository says, for the sites whose description is there.
@@ -210,6 +216,8 @@ pub async fn page(net: &Net, m: &ModInfo, fresh: bool) -> Option<Result<gta6mods
     match m.source.as_str() {
         _ if !m.repo.is_empty() => None,
         gta6mods::ID => Some(gta6mods::page(net, m, fresh).await),
+        gta6modscn::ID => Some(gta6modscn::page(net, m, fresh).await),
+        sixmods::ID => Some(sixmods::page(net, m, fresh).await),
         gta6modsfr::ID => Some(gta6modsfr::page(net, m, fresh).await),
         boards::LIBERTY | boards::VICE => Some(boards::page(net, m, fresh).await),
         aviary::ID => Some(aviary::page(net, m, fresh).await),

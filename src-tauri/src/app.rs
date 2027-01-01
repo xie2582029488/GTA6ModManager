@@ -169,6 +169,17 @@ pub struct Settings {
     pub ai_base_url: String,
     pub ai_api_key: String,
     pub ai_model: String,
+    /// OpenAI-compatible reasoning effort: "auto" (omit), "low", "medium" or "high".
+    pub ai_reasoning: String,
+    /// AI agent permission tier: "ask" (confirm each change), "workspace" (only the manager's own
+    /// folders), or "all" (no prompts, including external MCP and commands).
+    pub ai_permission: String,
+    /// Context window size used for the usage meter, in tokens. 0: use 64000.
+    pub ai_context_window: u32,
+    /// Extra folders with external SKILL.md files the AI agent may use.
+    pub agent_skills_dirs: Vec<String>,
+    /// External MCP servers the AI agent may call over stdio.
+    pub agent_mcp_servers: Vec<McpServer>,
     /// Optional URL of a community health summary JSON (`{ "mods": { uid: { stable, slow, crash } } }`).
     pub community_health_url: String,
     /// Baidu's official free translation API (fanyi-api.baidu.com) AppID and key, entered by the user.
@@ -186,6 +197,16 @@ pub struct CustomSource {
     pub id: String,
     pub name: String,
     pub url: String,
+}
+
+/// An external MCP server started over stdio, configured by the user for the built-in AI agent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct McpServer {
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
 }
 
 /// A custom source as the window sees it: the same fields as a built-in one.
@@ -302,6 +323,11 @@ impl Default for Settings {
             ai_base_url: "https://api.deepseek.com/v1".into(),
             ai_api_key: String::new(),
             ai_model: "deepseek-chat".into(),
+            ai_reasoning: "auto".into(),
+            ai_permission: "ask".into(),
+            ai_context_window: 64000,
+            agent_skills_dirs: Vec::new(),
+            agent_mcp_servers: Vec::new(),
             community_health_url: "https://raw.githubusercontent.com/xie2582029488/GTA6ModManager/main/community-health.json".into(),
             baidu_app_id: String::new(),
             baidu_api_key: String::new(),
@@ -5611,7 +5637,9 @@ pub fn run() {
             extras::glossary_get, extras::glossary_save, extras::glossary_export, extras::glossary_import,
             extras::profile_export, extras::profile_import, extras::storage_usage, extras::storage_clear,
             extras::community_health_get, extras::community_health_sync, extras::community_health_import, extras::community_contribution, extras::community_contribution_save,
-            extras::ai_chat, extras::ai_test, extras::notify, extras::tray_update
+            extras::ai_chat, extras::ai_test, extras::notify, extras::tray_update,
+            crate::aiagent::agent_skills, crate::aiagent::agent_skill_read, crate::aiagent::agent_mcp_probe, crate::aiagent::agent_mcp_call,
+            crate::aiagent::agent_write_document, crate::aiagent::agent_read_file, crate::aiagent::agent_run_command
         ])
         .run(context)
         .expect("Palm could not start");
@@ -5620,6 +5648,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sources::{gta6modscn, sixmods};
 
     #[test]
     fn an_update_goes_to_the_copy_that_runs() {
@@ -6231,10 +6260,10 @@ mod tests {
         let used = |s: &Settings| all.iter().filter(|i| s.uses(i)).map(|i| i.id).collect::<Vec<_>>();
         // Settings saved by an earlier Palm do not know the new list.
         let mut s: Settings = serde_json::from_str(r#"{"sourcesOff":["github"]}"#).unwrap();
-        assert_eq!(used(&s), ["portwatch", "gta6mods"]);
+        assert_eq!(used(&s), ["portwatch", "gta6mods", gta6modscn::ID, sixmods::ID]);
         assert!(s.lists.is_empty(), "lists are new and start empty");
         s.sources_on.push(gta6modsfr::ID.into());
-        assert_eq!(used(&s), ["portwatch", "gta6mods", gta6modsfr::ID]);
+        assert_eq!(used(&s), ["portwatch", "gta6mods", gta6modscn::ID, sixmods::ID, gta6modsfr::ID]);
         s.sources_on.push(boards::LIBERTY.into());
         assert_eq!(used(&s).last(), Some(&boards::LIBERTY));
     }
