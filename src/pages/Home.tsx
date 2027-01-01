@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowRight, Compass, Clock, Download, ExternalLink, FolderOpen, Gamepad2, Hourglass, Layers, Play, RefreshCw } from "lucide-react";
+import { ArrowRight, Compass, Clock, Download, ExternalLink, FolderOpen, Gamepad2, Hourglass, Layers, Play, RefreshCw, ShieldCheck } from "lucide-react";
 import { ago, api, isProgram, lasted, VICEHOOK, VISE, type Changed, type Crash, type Played, type Settings, type Spot } from "../api";
 import { Button, gameMoved, playLabel, Restart, SourceMark, Switch, useStore } from "../ui";
 import { Logo } from "../Logo";
@@ -296,13 +296,18 @@ export function Home() {
           </p>
           <div className="row">
             {runner && !runner.custom && (
-              <Button kind="main" icon={<Play size={16} fill="currentColor" />} busy={s.starting} disabled={runner.running} onClick={s.playGame}>
+              <Button kind="main" icon={<Play size={16} fill="currentColor" />} busy={s.starting} disabled={runner.running} onClick={() => s.playGame()}>
                 {playLabel(s.boot)}
               </Button>
             )}
             <Button kind={runner ? "plain" : "main"} onClick={() => s.go(runner ? "discover" : "runners")}>
               {runner ? t("Discover mods") : t("Set up a runner")}
             </Button>
+            {runner && !runner.custom && (
+              <Button kind="quiet" icon={<ShieldCheck size={15} />} onClick={s.preflight}>
+                {t("Startup check")}
+              </Button>
+            )}
           </div>
         </div>
         <LastPlayed />

@@ -96,6 +96,14 @@ export type Settings = {
   downloadLimitKbps?: number;
   /** Live translator: "auto" picks the quickest that answers, or an engine id. */
   translateEngine?: string;
+  /** Global hotkey that brings the window back, such as "Ctrl+Alt+G"; "off" turns it off. */
+  hotkey?: string;
+  /** Slow sources are answered from their cache in the background instead of holding up a refresh. */
+  autoFastSources?: boolean;
+  /** Load order, by install record id. */
+  loadOrder?: string[];
+  /** Local health votes by uid: "stable", "crash" or "slow". */
+  healthVotes?: Record<string, string>;
   backupDays: number;
   deleteAfterInstall: boolean;
   autoUpdate: boolean;
@@ -245,7 +253,18 @@ export type Boot = {
   exe: string;
 };
 export type Candidate = { path: string; foundBy: string; version: string | null; test: boolean };
-export type SourceState = { id: string; count: number; fetchedAt: number | null; tookMs?: number | null; stale: string | null; error: string | null };
+export type SourceState = { id: string; count: number; fetchedAt: number | null; tookMs?: number | null; stale: string | null; error: string | null; /** Last real read took 8 s or more. */ slow?: boolean; /** Answered from its cache this round because it is slow. */ skipped?: boolean };
+export type LoadNode = { id: string; name: string; uid: string; version: string | null; enabled: boolean; kind: string; deps: string[]; dependents: string[]; missing: string[] };
+export type LoadGraph = { nodes: LoadNode[]; cycles: string[][]; missing: [string, string][]; disabledDeps: [string, string][]; fixable: string[] };
+/** A mod with an update backup that can be put back to the version before. */
+export type Rollback = { recordId: string; name: string; backupId: string; at: string; oldVersion: string | null; nowVersion: string | null };
+export type PresetInfo = { name: string; at: string; mods: number; modNames: string[]; files: string[]; order: number; vise: boolean };
+export type PresetApplied = { files: string[]; skipped: string[]; missingMods: string[]; on: number };
+export type RuntimeCheck = { id: string; file: string; ok: boolean };
+export type HookCheck = { id: string; name: string; present: boolean; enabled: boolean; needed: boolean; fixed: boolean; viaVise: boolean; record: string | null; files: string[] };
+export type RunnerCheck = { name: string; version: string | null; test: boolean; running: boolean; warnings: string[] };
+export type LaunchCheck = { name: string; direct: boolean };
+export type Preflight = { gameConfigured: boolean; gameDir: string | null; gameOk: boolean; gameProblem: string | null; gameRpfs: number; gameExe: boolean; gameBuild: string | null; runtimes: RuntimeCheck[]; hooks: HookCheck[]; runner: RunnerCheck | null; runnerError: string | null; launcher: LaunchCheck | null };
 export type Catalogue = { mods: Listed[]; sources: SourceState[] };
 export type Asset = { name: string; url: string; size: number; sha256: string | null; unusable: string | null; recommended: boolean };
 export type Release = { tag: string; notes: string; at: string | null; prerelease: boolean; assets: Asset[] };
@@ -452,6 +471,19 @@ export const api = {
   pkgAddRoot: (path: string) => invoke<PackageInfo[]>("pkg_add_root", { path }),
   pkgRemoveRoot: (path: string) => invoke<PackageInfo[]>("pkg_remove_root", { path }),
   pkgRun: (dir: string, action: "install" | "uninstall" | "status") => invoke<PkgRun>("pkg_run", { dir, action }),
+  // ---- D10: load order, presets, rollbacks, startup check
+  loadOrder: () => invoke<LoadGraph>("load_order"),
+  loadOrderSet: (ids: string[]) => invoke<LoadGraph>("load_order_set", { ids }),
+  loadOrderAuto: () => invoke<LoadGraph>("load_order_auto"),
+  loadOrderFix: () => invoke<LoadGraph>("load_order_fix"),
+  updateRollbacks: () => invoke<Rollback[]>("update_rollbacks"),
+  presetsList: () => invoke<PresetInfo[]>("presets_list"),
+  presetSave: (name: string) => invoke<PresetInfo>("preset_save", { name }),
+  presetApply: (name: string) => invoke<PresetApplied>("preset_apply", { name }),
+  presetDelete: (name: string) => invoke<void>("preset_delete", { name }),
+  presetShare: (name: string) => invoke<string>("preset_share", { name }),
+  presetImport: (code: string) => invoke<PresetInfo>("preset_import", { code }),
+  preflight: () => invoke<Preflight>("preflight"),
   packsList: (q: string, runner: string, intensity: string, sort: string, page: number) => invoke<{ packs: Pack[]; more: boolean; total: number }>("packs_list", { q, runner, intensity, sort, page }),
   stars: () => invoke<Stars>("stars"),
   starsMine: () => invoke<Stars>("stars_mine"),

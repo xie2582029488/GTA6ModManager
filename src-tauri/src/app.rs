@@ -30,8 +30,9 @@ use crate::{
     library::{self, Install, Library, Preview, RecFile, Record},
     modpacks,
     net::Net,
+    order,
     plan::{self, Place, Plan},
-    pe, places, play, policy, relocate, report, runnerkeys,
+    pe, places, play, policy, presets, relocate, report, runnerkeys,
     runner::{self, FoundMod, Runner},
     saves, security, sessions,
     hunt::{self, Hunt, Step},
@@ -147,6 +148,14 @@ pub struct Settings {
     pub download_limit_kbps: u32,
     /// Which machine translator live translation uses: `auto` (the quickest that answered) or an engine id.
     pub translate_engine: String,
+    /// System-wide hotkey that brings the window back, such as "Ctrl+Alt+G"; empty or "off" turns it off.
+    pub hotkey: String,
+    /// Slow mod sources (last read 8 s or longer) are answered from their cache instead of holding up a refresh.
+    pub auto_fast_sources: bool,
+    /// The order mods are loaded in, by install record id. Kept by the Load order tool.
+    pub load_order: Vec<String>,
+    /// The user's own word on how a mod runs here, by uid: "stable", "crash" or "slow".
+    pub health_votes: BTreeMap<String, String>,
 }
 
 /// A source the user added in the settings: a name and the address of a JSON mod list.
@@ -262,6 +271,10 @@ impl Default for Settings {
             tray: true,
             download_limit_kbps: 0,
             translate_engine: "auto".into(),
+            hotkey: crate::hotkey::DEFAULT.into(),
+            auto_fast_sources: true,
+            load_order: vec![],
+            health_votes: BTreeMap::new(),
         }
     }
 }
@@ -467,6 +480,11 @@ impl App {
         }
         s.custom_sources.retain(|c| !c.id.is_empty() && !c.url.is_empty());
         let old = self.settings();
+        // A hotkey Windows refuses (another program holds it) changes nothing: the old one stays.
+        if old.hotkey != s.hotkey && let Err(e) = apply_hotkey(&s.hotkey) {
+            let _ = apply_hotkey(&old.hotkey);
+            return Err(e);
+        }
         fsx::write_json(&self.data.join("settings.json"), &s)?;
         if old.auto_start != s.auto_start
             && let Err(e) = set_autostart(s.auto_start)
@@ -1110,6 +1128,10 @@ pub struct SourceState {
     took_ms: Option<u32>,
     stale: Option<String>,
     pub(crate) error: Option<String>,
+    /// Last time this source was measured as slow (8 s or more), so auto mode answers it from cache in the background.
+    slow: bool,
+    /// This round the source was answered from its own cache instead of the site, because it is slow.
+    skipped: bool,
 }
 
 #[derive(Serialize)]
@@ -1118,17 +1140,27 @@ pub struct Catalogue {
     pub(crate) sources: Vec<SourceState>,
 }
 
+/// A source whose last real read took at least this many milliseconds counts as slow.
+const SLOW_SOURCE_MS: u64 = 8000;
+
 /// Everything the active sources list, before the GTA VI check.
 async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
     let settings = s.settings();
     let mut mods: Vec<ModInfo> = settings.links.clone();
     let mut states = vec![];
+    // Learned from real reads: how long each source took, by id. Kept between starts.
+    let speeds_file = s.data.join("source_speed.json");
+    let mut speeds: BTreeMap<String, u64> = fsx::read_json(&speeds_file).unwrap_or_default();
+    let known_slow: HashSet<String> = speeds.iter().filter(|(_, ms)| **ms >= SLOW_SOURCE_MS).map(|(k, _)| k.clone()).collect();
+    // Auto mode: in the background (not a manual refresh) slow sources are answered from their cache,
+    // so one slow site no longer holds up every refresh. A manual refresh always asks every site again.
+    let auto = settings.auto_fast_sources && !fresh;
     let used: Vec<_> = sources::all().into_iter().filter(|x| settings.uses(&x.info())).collect();
-    // All at once, so one slow site does not hold up the others. Sorted in below in their fixed order.
+    let (fast_used, slow_used): (Vec<_>, Vec<_>) = used.into_iter().partition(|x| !(auto && known_slow.contains(x.info().id)));
+    let (fast_own, slow_own): (Vec<_>, Vec<_>) = settings.custom_sources.iter().cloned().partition(|c| !(auto && known_slow.contains(&c.id)));
     let began = std::time::Instant::now();
-    let read = futures_util::future::join_all(used.iter().map(|src| async move { (src.info().id.to_string(), src.list(&s.net, fresh).await, began.elapsed().as_secs_f32()) })).await;
-    // The sources the user added themselves come after the built-in ones.
-    let own = futures_util::future::join_all(settings.custom_sources.iter().map(|c| async move {
+    let read_fast = futures_util::future::join_all(fast_used.iter().map(|src| async move { (src.info().id.to_string(), src.list(&s.net, fresh).await, began.elapsed().as_secs_f32()) })).await;
+    let read_own = futures_util::future::join_all(fast_own.iter().map(|c| async move {
         let list = if c.url.starts_with("https://") {
             sources::jsonlist::fetch(&s.net, &c.id, &c.url, fresh).await
         } else {
@@ -1137,13 +1169,46 @@ async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
         (c.id.clone(), list, began.elapsed().as_secs_f32())
     }))
     .await;
-    let read: Vec<(String, Result<sources::Listing>, f32)> = read.into_iter().chain(own).collect();
+    let mut read: Vec<(String, Result<sources::Listing>, f32)> = read_fast.into_iter().chain(read_own).collect();
+    // The slow ones, answered from what was saved before: the cache counts as fresh for a week here.
+    let slow_ids: HashSet<String> = slow_used.iter().map(|x| x.info().id.to_string()).chain(slow_own.iter().map(|c| c.id.clone())).collect();
+    if !slow_ids.is_empty() {
+        let keep = sources::read_every();
+        sources::set_read_every(7 * 86_400);
+        let began_slow = std::time::Instant::now();
+        let r1 = futures_util::future::join_all(slow_used.iter().map(|src| async move { (src.info().id.to_string(), src.list(&s.net, false).await, began_slow.elapsed().as_secs_f32()) })).await;
+        let r2 = futures_util::future::join_all(slow_own.iter().map(|c| async move {
+            let list = if c.url.starts_with("https://") {
+                sources::jsonlist::fetch(&s.net, &c.id, &c.url, false).await
+            } else {
+                Err(anyhow::anyhow!("A source needs an https address"))
+            };
+            (c.id.clone(), list, began_slow.elapsed().as_secs_f32())
+        }))
+        .await;
+        sources::set_read_every(keep);
+        read.extend(r1);
+        read.extend(r2);
+    }
     if began.elapsed().as_secs() >= 5 {
         let each: Vec<String> = read.iter().map(|(id, _, t)| format!("{id} {t:.1} s")).collect();
         say(&s.data, &format!("The mod lists took {:.1} s: {}", began.elapsed().as_secs_f32(), each.join(", ")));
     }
+    let mut learned = false;
     for (id, list, t) in read {
         let took_ms = Some((t * 1000.0) as u32);
+        // Asking for a saved answer is answered in an instant; that says nothing about the site's speed.
+        let skipped = slow_ids.contains(&id) && t < 0.5;
+        let slow = if skipped { known_slow.contains(&id) } else { t >= SLOW_SOURCE_MS as f32 / 1000.0 };
+        if !skipped {
+            let had = speeds.get(&id).copied();
+            if t >= SLOW_SOURCE_MS as f32 / 1000.0 {
+                speeds.insert(id.clone(), (t * 1000.0) as u64);
+            } else {
+                speeds.remove(&id);
+            }
+            learned |= had != speeds.get(&id).copied();
+        }
         match list {
             Ok(l) => {
                 for m in l.mods.into_iter().filter(|m| !policy::unlisted(m)) {
@@ -1159,17 +1224,19 @@ async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
                         Some(_) => {}
                     }
                 }
-                states.push(SourceState { id: id.clone(), count: 0, fetched_at: Some(l.fetched_at), took_ms, stale: l.stale, error: None });
+                states.push(SourceState { id: id.clone(), count: 0, fetched_at: Some(l.fetched_at), took_ms, stale: l.stale, error: None, slow, skipped });
             }
             Err(e) => {
                 say(&s.data, &format!("Source {id}: {e:#}"));
-                states.push(SourceState { id: id.clone(), count: 0, fetched_at: None, took_ms, stale: None, error: Some(text(e)) });
+                states.push(SourceState { id: id.clone(), count: 0, fetched_at: None, took_ms, stale: None, error: Some(text(e)), slow, skipped });
             }
         }
     }
+    if learned && let Err(e) = fsx::write_json(&speeds_file, &speeds) {
+        say(&s.data, &format!("Could not remember the source speeds: {e:#}"));
+    }
     (mods, states)
 }
-
 /// What Discover shows: only listings proven to be GTA VI mods with a file Palm can install.
 #[tauri::command]
 async fn catalogue(s: Tauri<'_, App>, fresh: bool) -> Res<Catalogue> {
@@ -4667,6 +4734,12 @@ fn setup(app: &AppHandle) -> Result<()> {
     });
     app.manage(state);
     setup_tray(app);
+    let _ = HOTKEY_APP.set(app.clone());
+    match apply_hotkey(&app.state::<App>().settings().hotkey) {
+        Ok(h) if !h.is_empty() => say(&app.state::<App>().data, &format!("Global hotkey: {h}")),
+        Ok(_) => {}
+        Err(e) => say(&app.state::<App>().data, &format!("Global hotkey could not be registered: {e:#}")),
+    }
     let app = app.clone();
     let watch = app.clone();
     std::thread::spawn(move || watch_sessions(&watch));
@@ -4686,6 +4759,19 @@ fn setup(app: &AppHandle) -> Result<()> {
 
 /// Set once the user picked Quit in the tray menu: the window may close for real then.
 static QUIT: AtomicBool = AtomicBool::new(false);
+
+/// The window handle a global hotkey brings back in front.
+static HOTKEY_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+/// Register (or clear) the system-wide hotkey that shows the main window.
+fn apply_hotkey(spec: &str) -> Result<String> {
+    let app = HOTKEY_APP.get().cloned();
+    crate::hotkey::apply(spec, move || {
+        if let Some(a) = &app {
+            show_main(a);
+        }
+    })
+}
 
 /// Keeps GTA6 Mod Manager in the tray and hides the window on close, unless the user turned the tray off.
 fn setup_tray(app: &AppHandle) {
@@ -4840,6 +4926,420 @@ fn pkg_run(s: Tauri<App>, dir: String, action: String) -> Res<crate::pkg::PkgRun
     Ok(run)
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// D10: load order and dependency graph, presets, update rollback, startup check.
+
+impl App {
+    /// The mods and files of the runner in use as the load order board sees them.
+    fn order_items(&self, r: &Runner) -> Result<(Vec<Record>, Vec<order::Item>)> {
+        let records: Vec<Record> = self.library.load()?.into_iter().filter(|x| runner::same_path(&x.runner_dir, &r.dir)).collect();
+        let mut items: Vec<order::Item> = records
+            .iter()
+            .map(|rec| order::Item {
+                id: rec.id.clone(),
+                name: rec.info.name.clone(),
+                uid: rec.info.uid.clone(),
+                version: rec.version.clone(),
+                enabled: rec.state() != library::State::Off,
+                needs: rec.needs.iter().filter_map(|n| n.strip_prefix("mod:").map(str::to_string)).collect(),
+                kind: "mod",
+            })
+            .collect();
+        for f in runner::scan(r) {
+            if records.iter().any(|rec| rec.owns(&f.path)) {
+                continue;
+            }
+            let id = format!("file:{}", f.name.to_lowercase());
+            if let Some(about) = items.iter_mut().find(|i| i.id == id) {
+                about.enabled |= f.enabled;
+                continue;
+            }
+            items.push(order::Item { id, name: f.name.clone(), uid: String::new(), version: None, enabled: f.enabled, needs: vec![], kind: "file" });
+        }
+        Ok((records, items))
+    }
+
+    /// The dependency graph and load order of the runner in use.
+    pub(crate) fn load_graph(&self) -> Result<order::Graph> {
+        let r = self.runner()?.context("Set up a runner first")?;
+        let (_, items) = self.order_items(&r)?;
+        Ok(order::build(&items, &self.settings().load_order))
+    }
+}
+
+#[tauri::command(async)]
+fn load_order(s: Tauri<App>) -> Res<order::Graph> {
+    s.load_graph().map_err(text)
+}
+
+/// Save the order the user dragged the mods into.
+#[tauri::command(async)]
+fn load_order_set(s: Tauri<App>, ids: Vec<String>) -> Res<order::Graph> {
+    let mut set = s.settings();
+    let mut seen: Vec<String> = vec![];
+    for id in ids {
+        if !id.trim().is_empty() && !seen.contains(&id) {
+            seen.push(id);
+        }
+    }
+    set.load_order = seen;
+    s.save_settings(set).map_err(text)?;
+    s.load_graph().map_err(text)
+}
+
+/// Sort the order so every requirement comes before the mods that need it.
+#[tauri::command(async)]
+fn load_order_auto(s: Tauri<App>) -> Res<order::Graph> {
+    let g = s.load_graph().map_err(text)?;
+    let mut set = s.settings();
+    set.load_order = order::sorted(&g);
+    s.save_settings(set).map_err(text)?;
+    s.load_graph().map_err(text)
+}
+
+/// Switch on every installed prerequisite that is off and sort the order by dependencies.
+#[tauri::command]
+async fn load_order_fix(app: AppHandle) -> Res<order::Graph> {
+    work(app, "Enabling prerequisites", move |s| {
+        let g = s.load_graph()?;
+        for id in &g.fixable {
+            s.set_enabled_now(id, true)?;
+        }
+        let g = s.load_graph()?;
+        let mut set = s.settings();
+        set.load_order = order::sorted(&g);
+        s.save_settings(set)?;
+        s.load_graph()
+    })
+    .await
+}
+
+/// Why an update can be put back to the version before it: one per installed mod with an update backup.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rollback {
+    pub record_id: String,
+    pub name: String,
+    /// The backup set "restore_backup" takes.
+    pub backup_id: String,
+    pub at: String,
+    pub old_version: Option<String>,
+    pub now_version: Option<String>,
+}
+
+/// The newest "Update" backup of each mod that is installed in the runner in use.
+#[tauri::command(async)]
+fn update_rollbacks(s: Tauri<App>) -> Res<Vec<Rollback>> {
+    let Ok(Some(r)) = s.runner() else { return Ok(vec![]) };
+    let records = s.library.load().map_err(text)?;
+    let mut out: Vec<Rollback> = vec![];
+    for set in s.library.store.sets() {
+        if !set.label.starts_with("Update ") {
+            continue;
+        }
+        let Some(old) = set.record.as_ref().and_then(|v| serde_json::from_value::<Record>(v.clone()).ok()) else { continue };
+        if out.iter().any(|x| x.record_id == old.id) {
+            continue;
+        }
+        let Some(now) = records.iter().find(|rec| rec.id == old.id) else { continue };
+        if !runner::same_path(&now.runner_dir, &r.dir) {
+            continue;
+        }
+        out.push(Rollback {
+            record_id: old.id.clone(),
+            name: now.info.name.clone(),
+            backup_id: set.id.clone(),
+            at: set.at.clone(),
+            old_version: old.version.clone(),
+            now_version: now.version.clone(),
+        });
+    }
+    Ok(out)
+}
+
+// ---- Presets ---------------------------------------------------------------------------------
+
+fn presets_path(s: &App) -> PathBuf {
+    s.data.join("presets.json")
+}
+
+fn presets_read(s: &App) -> presets::Presets {
+    fsx::read_json(&presets_path(s)).unwrap_or_default()
+}
+
+#[tauri::command(async)]
+fn presets_list(s: Tauri<App>) -> Vec<presets::PresetInfo> {
+    let mut v: Vec<presets::PresetInfo> = presets_read(&s).presets.values().map(|p| p.info()).collect();
+    v.sort_by(|a, b| b.at.cmp(&a.at));
+    v
+}
+
+/// Save what is switched on right now — mods, load order, key bindings and graphics settings — as a preset.
+#[tauri::command]
+async fn preset_save(app: AppHandle, name: String) -> Res<presets::PresetInfo> {
+    work(app, "Saving a preset", move |s| {
+        let name = presets::check_name(&name)?;
+        let r = s.runner()?.context("Set up a runner first")?;
+        let records = s.library.load()?;
+        let current = sets::now(&r, &records)?;
+        let (mut mods, mut mod_names, mut loose) = (vec![], vec![], vec![]);
+        for (f, on_path) in sets::all(&r, &records)? {
+            if !current.files.iter().any(|w| sets::same(w, &on_path)) {
+                continue;
+            }
+            match records.iter().find(|rec| rec.owns(&f.path)) {
+                Some(rec) => {
+                    mods.push(rec.info.uid.clone());
+                    mod_names.push(rec.info.name.clone());
+                }
+                None => loose.push(f.name.to_lowercase()),
+            }
+        }
+        let saved = s.settings();
+        let order: Vec<String> = saved.load_order.iter().filter_map(|id| records.iter().find(|rec| &rec.id == id).map(|rec| rec.info.uid.clone())).collect();
+        let game_dir = s.game_dir();
+        let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+        let files = presets::capture_files(game_dir.as_deref(), &r.dir, appdata.as_deref());
+        let preset = presets::Preset {
+            name: name.clone(),
+            at: chrono::Local::now().to_rfc3339(),
+            mods,
+            mod_names,
+            loose,
+            vise: current.vise,
+            order,
+            files,
+        };
+        let mut all = presets_read(s);
+        all.presets.insert(name, preset.clone());
+        fsx::write_json(&presets_path(s), &all)?;
+        say(&s.data, &format!("Preset saved: {}", preset.name));
+        Ok(preset.info())
+    })
+    .await
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetApplied {
+    /// Labels of the settings files written back.
+    pub files: Vec<String>,
+    /// Labels of settings files there was no place for on this PC.
+    pub skipped: Vec<String>,
+    /// Uids of the preset's mods that are not installed in this runner.
+    pub missing_mods: Vec<String>,
+    /// How many mod files were switched on.
+    pub on: usize,
+}
+
+/// Switch the game over to a preset: mods on or off, load order, then key bindings and graphics settings.
+#[tauri::command]
+async fn preset_apply(app: AppHandle, name: String) -> Res<PresetApplied> {
+    work(app, "Applying a preset", move |s| {
+        let p = presets_read(s).presets.get(&name).cloned().context("这个配置档已经不在了")?;
+        let r = s.idle_runner()?;
+        let records = s.library.load()?;
+        let all_files = sets::all(&r, &records)?;
+        let mut want = sets::Set::default();
+        want.vise = p.vise;
+        let mut missing_mods = vec![];
+        for uid in &p.mods {
+            match records.iter().find(|rec| &rec.info.uid == uid && runner::same_path(&rec.runner_dir, &r.dir)) {
+                Some(rec) => want.files.extend(all_files.iter().filter(|(f, _)| rec.owns(&f.path)).map(|(_, on)| on.clone())),
+                None => missing_mods.push(uid.clone()),
+            }
+        }
+        for (f, on_path) in &all_files {
+            let owned = records.iter().any(|rec| rec.owns(&f.path));
+            if !owned && p.loose.iter().any(|n| n.eq_ignore_ascii_case(&f.name.to_lowercase())) {
+                want.files.push(on_path.clone());
+            }
+        }
+        ensure!(!(!p.mods.is_empty() && want.files.is_empty()), "这个配置档里的模组在当前启动器里一个都没有安装，未做更改");
+        s.keep_saves(&r, "Before switching preset");
+        sets::apply(&r, &records, &want)?;
+        let mut set = s.settings();
+        set.load_order = p
+            .order
+            .iter()
+            .filter_map(|uid| records.iter().find(|rec| &rec.info.uid == uid && runner::same_path(&rec.runner_dir, &r.dir)).map(|rec| rec.id.clone()))
+            .collect();
+        s.save_settings(set)?;
+        let game_dir = s.game_dir();
+        let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
+        let targets = presets::discover(game_dir.as_deref(), &r.dir, appdata.as_deref());
+        let (mut files, mut skipped) = (vec![], vec![]);
+        for pf in &p.files {
+            match targets.iter().find(|(k, _, _)| k == &pf.key) {
+                Some((_, _, path)) => {
+                    if let Some(dir) = path.parent() {
+                        fs::create_dir_all(dir)?;
+                    }
+                    fsx::write_atomic(path, pf.text.as_bytes())?;
+                    files.push(pf.label.clone());
+                }
+                None => skipped.push(pf.label.clone()),
+            }
+        }
+        say(&s.data, &format!("Preset applied: {name}"));
+        Ok(PresetApplied { files, skipped, missing_mods, on: want.files.len() })
+    })
+    .await
+}
+
+#[tauri::command(async)]
+fn preset_delete(s: Tauri<App>, name: String) -> Res<()> {
+    let mut all = presets_read(&s);
+    all.presets.remove(&name);
+    fsx::write_json(&presets_path(&s), &all).map_err(text)
+}
+
+/// A code the user can send to a friend.
+#[tauri::command(async)]
+fn preset_share(s: Tauri<App>, name: String) -> Res<String> {
+    let p = presets_read(&s).presets.get(&name).cloned().context("这个配置档已经不在了").map_err(text)?;
+    Ok(presets::encode(&p))
+}
+
+/// Read a share code and save it as a new preset on this PC.
+#[tauri::command(async)]
+fn preset_import(s: Tauri<App>, code: String) -> Res<presets::PresetInfo> {
+    let mut p = presets::decode(&code).map_err(text)?;
+    let mut all = presets_read(&s);
+    // Names are resolved on this PC: fill them from the catalogue or the installed list where possible.
+    let known: Vec<ModInfo> = s.listed().into_iter().chain(s.library.load().unwrap_or_default().into_iter().map(|r| r.info)).collect();
+    p.mod_names = p.mods.iter().map(|uid| known.iter().find(|m| &m.uid == uid).map(|m| m.name.clone()).unwrap_or_else(|| uid.clone())).collect();
+    p.name = presets::unique_name(&all, &p.name);
+    let info = p.info();
+    all.presets.insert(p.name.clone(), p);
+    fsx::write_json(&presets_path(&s), &all).map_err(text)?;
+    Ok(info)
+}
+
+// ---- Startup check ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeCheck {
+    pub id: &'static str,
+    pub file: &'static str,
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookCheck {
+    pub id: String,
+    pub name: String,
+    pub present: bool,
+    pub enabled: bool,
+    pub needed: bool,
+    pub fixed: bool,
+    pub via_vise: bool,
+    pub record: Option<String>,
+    /// Files of the loader, for switching a ViceHook that Palm has no record of.
+    pub files: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerCheck {
+    pub name: String,
+    pub version: Option<String>,
+    pub test: bool,
+    pub running: bool,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchCheck {
+    pub name: String,
+    pub direct: bool,
+}
+
+/// Everything the startup check looks at, for the interface to turn into a green list.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preflight {
+    pub game_configured: bool,
+    pub game_dir: Option<PathBuf>,
+    pub game_ok: bool,
+    pub game_problem: Option<String>,
+    pub game_rpfs: usize,
+    pub game_exe: bool,
+    pub game_build: Option<String>,
+    pub runtimes: Vec<RuntimeCheck>,
+    pub hooks: Vec<HookCheck>,
+    pub runner: Option<RunnerCheck>,
+    pub runner_error: Option<String>,
+    pub launcher: Option<LaunchCheck>,
+}
+
+#[tauri::command(async)]
+fn preflight(s: Tauri<App>) -> Res<Preflight> {
+    (|| -> Result<Preflight> {
+        let settings = s.settings();
+        let valid_game = s.game_dir();
+        let mut game_rpfs = 0usize;
+        let mut game_exe = false;
+        if let Some(d) = &valid_game {
+            game_exe = d.join(runner::GAME_EXE).is_file();
+            game_rpfs = fs::read_dir(d).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("rpf"))).count();
+        }
+        let game_problem = settings.game_dir.as_ref().and_then(|d| runner::validate_game(d).err()).map(|e| text(e));
+        let sysroot = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let sys32 = sysroot.join("System32");
+        let runtimes = [("vcrt", "vcruntime140.dll"), ("vcruntime", "msvcp140.dll"), ("dx12", "d3d12.dll"), ("xinput", "xinput1_4.dll")]
+            .into_iter()
+            .map(|(id, file)| RuntimeCheck { id, file, ok: sys32.join(file).is_file() })
+            .collect();
+        let hooks = foundations_now(&s)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|f| f.present || !f.needed_by.is_empty() || f.id == "vise")
+            .map(|f| HookCheck {
+                id: f.id.to_string(),
+                name: f.name.to_string(),
+                present: f.present,
+                enabled: f.enabled,
+                needed: !f.needed_by.is_empty(),
+                fixed: f.fixed,
+                via_vise: f.via_vise,
+                record: f.record.clone(),
+                files: f.files.clone(),
+            })
+            .collect();
+        let (runner, runner_error) = match s.runner() {
+            Ok(r) => (r, None),
+            Err(e) => (None, Some(text(e))),
+        };
+        let runner_info = runner.as_ref().map(|r| RunnerCheck {
+            name: r.name.clone(),
+            version: r.version.clone(),
+            test: settings.test_runners.get(&test_key(&r.exe)).copied().unwrap_or_else(|| runner::is_test_build(&r.exe, r.version.as_deref())),
+            running: r.running,
+            warnings: r.warnings.clone(),
+        });
+        let launcher = runner.as_ref().and_then(|r| s.launcher(r)).map(|l| LaunchCheck { name: l.name, direct: l.direct });
+        Ok(Preflight {
+            game_configured: settings.game_dir.is_some(),
+            game_dir: settings.game_dir.clone(),
+            game_ok: valid_game.is_some() && game_exe,
+            game_problem,
+            game_rpfs,
+            game_exe,
+            game_build: s.game_build(),
+            runtimes,
+            hooks,
+            runner: runner_info,
+            runner_error,
+            launcher,
+        })
+    })()
+    .map_err(text)
+}
 pub fn run() {
     if let Some(code) = crate::pkg::cli() {
         std::process::exit(code);
@@ -4904,7 +5404,9 @@ pub fn run() {
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
             report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_save,
             modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget, modpacks::stars, modpacks::stars_mine, modpacks::star,
-            pkg_list, pkg_add_root, pkg_remove_root, pkg_run, crash_isolate
+            pkg_list, pkg_add_root, pkg_remove_root, pkg_run, crash_isolate,
+            load_order, load_order_set, load_order_auto, load_order_fix, update_rollbacks,
+            presets_list, preset_save, preset_apply, preset_delete, preset_share, preset_import, preflight
         ])
         .run(context)
         .expect("Palm could not start");

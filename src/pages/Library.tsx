@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowUpCircle, Boxes, Bug, Check, ChevronDown, Copy, Download, ExternalLink, FolderOpen, FolderSearch, Gamepad2, Layers, LayoutGrid, List, Package, RefreshCw, Search, Share2, SlidersHorizontal, Trash2, TriangleAlert, Wrench, X } from "lucide-react";
-import { api, CATEGORIES, day, isProgram, pickMod, programs, SOURCES, VICEHOOK, VISE, type Foundation, type Installed, type Loose, type ModInfo, type Spot } from "../api";
+import { ArrowUpCircle, Bookmark, Boxes, Bug, Check, ChevronDown, Copy, Download, ExternalLink, FolderOpen, FolderSearch, Gamepad2, Layers, LayoutGrid, List, ListTree, Package, RefreshCw, RotateCcw, Search, Share2, SlidersHorizontal, Trash2, TriangleAlert, Wrench, X } from "lucide-react";
+import { ago, api, CATEGORIES, day, isProgram, pickMod, programs, SOURCES, VICEHOOK, VISE, type Foundation, type Installed, type Loose, type ModInfo, type Rollback, type Spot } from "../api";
 import { Art, Button, Category, Empty, Findings, gameMoved, Get, Head, Modal, Switch, Tabs, useStore, Run, RunList, verdictText, wordNow } from "../ui";
 import { GameMods } from "./GameMods";
 import { GoneNote } from "./Gone";
@@ -10,6 +10,8 @@ import { Base, Keep, LinkTo, Note, Options, Own, Places, Remove, Sets, Unmanaged
 import { ModUse } from "./Keys";
 import { KeyClash } from "./Loaders";
 import { Share } from "./Share";
+import { LoadOrder } from "./LoadOrder";
+import { Presets } from "./Presets";
 import { Transfer } from "./Transfer";
 import { en, t, tn, tr } from "../i18n";
 import { named, said } from "../modtext";
@@ -18,7 +20,7 @@ const NEEDS: Record<string, string> = { vise: "VISE", vicehook: "ViceHook", "scr
 const SORTS: Record<string, string> = { name: en("Name"), changed: en("Last changed"), type: en("Type of mod"), attention: en("Problems first") };
 const VERDICT = { red: 0, yellow: 1, green: 2 };
 const TABS = ["all", "enabled", "disabled", "updates"];
-const TOOLS = ["tools", "sets", "hunt", "loaders", "folders", "game", "share", "copy"];
+const TOOLS = ["tools", "sets", "presets", "order", "hunt", "loaders", "folders", "game", "share", "copy"];
 /** Tiles, or a list whose rows unfold. Kept across starts, like the view of Discover. */
 const VIEWS = [
   ["tiles", en("Tiles"), LayoutGrid],
@@ -290,6 +292,7 @@ function Inside({ mod, sw, row }: { mod: Installed; sw: ReturnType<typeof useSwi
   const folder = r.files[0]?.path.replace(/[\\/][^\\/]+$/, "");
   return (
     <>
+      <RollbackNote mod={mod} />
       {/* A row has its switch in the line above and only says why it does not load. */}
       {!(row && mod.active) && !isProgram(r) && (
         <div className="state">
@@ -438,6 +441,36 @@ function Inside({ mod, sw, row }: { mod: Installed; sw: ReturnType<typeof useSwi
   );
 }
 
+/** Shown inside a mod's details when its last update left a backup: one click puts the old version back. */
+function RollbackNote({ mod }: { mod: Installed }) {
+  const s = useStore();
+  const [rb, setRb] = useState<Rollback | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void api.updateRollbacks().then((list) => setRb(list.find((x) => x.recordId === mod.record.id) ?? null), () => {});
+  }, [mod.record.id, s.tick]);
+  if (!rb) return null;
+  const back = async () => {
+    setBusy(true);
+    await s.attempt(async () => {
+      await api.restore(rb.backupId);
+      await s.reload();
+    }, t("Rolled back to the version before the update"));
+    setBusy(false);
+  };
+  return (
+    <div className="rollback-note">
+      <div>
+        <b>{t("Roll back to the version before the update")}</b>
+        <small>{t("Backup from {when}: {from} → {to}", { when: ago(rb.at), from: rb.oldVersion ?? "?", to: rb.nowVersion ?? "?" })}</small>
+      </div>
+      <Button kind="fix" icon={<RotateCcw size={14} />} busy={busy} disabled={s.boot.runner?.running || !!s.jobs[mod.record.info.uid]} onClick={() => void back()}>
+        {t("Roll back")}
+      </Button>
+    </div>
+  );
+}
+
 /** One mod in a panel along the right edge, opened from its tile. */
 function Panel({ mod, onClose }: { mod: Installed; onClose: () => void }) {
   const s = useStore();
@@ -485,6 +518,17 @@ export function Library() {
   const [spots, setSpots] = useState<Spot[]>([]);
   const [folded, setFolded] = useState<string[] | null>(() => localStorage.getItem(FOLD_KEY)?.split("\n") ?? null);
   const [look, setLook] = useState(localStorage.getItem(VIEW_KEY) === "rows" ? "rows" : "tiles");
+  const [rollbacks, setRollbacks] = useState<Rollback[]>([]);
+  const [rolling, setRolling] = useState("");
+  useEffect(() => void api.updateRollbacks().then(setRollbacks, () => setRollbacks([])), [s.tick]);
+  const rollBack = async (rb: Rollback) => {
+    setRolling(rb.backupId);
+    await s.attempt(async () => {
+      await api.restore(rb.backupId);
+      await s.reload();
+    }, t("Rolled back to the version before the update"));
+    setRolling("");
+  };
   useEffect(() => void api.placeCheck().then(setSpots, () => setSpots([])), [s.tick]);
   useEffect(() => void api.modFiles().then((f) => setLoose(f.filter((x) => !x.owner)), () => setLoose([])), [s.tick]);
   useEffect(() => void api.foundations().then(setBases, () => setBases([])), [s.tick]);
@@ -558,6 +602,8 @@ export function Library() {
   const other = s.boot.targets.length > 2 ? t("Copy to another runner") : t("Copy to {name}", { name: s.boot.targets.find((x) => !x.current)?.name ?? "" });
   const tools: [id: string, name: string, about: string, icon: ReactNode, count?: number][] = [
     ["sets", t("Mod sets"), t("Switch a whole selection of mods at once."), <Layers size={18} />],
+    ["presets", t("Presets"), t("Save mods, keys and graphics as a preset and switch in one click."), <Bookmark size={18} />],
+    ["order", t("Load order"), t("Drag mods into their load order, see dependencies and loops."), <ListTree size={18} />],
     ["hunt", t("Find a crashing mod"), t("Palm finds the mod that crashes the game with you."), <Bug size={18} />],
     ["loaders", t("Loaders"), t("VISE and ViceHook, which other mods run on."), <Boxes size={18} />, baseUpdates.length],
     ["folders", t("Files in your folders"), t("Mods put there by hand and files in the wrong place."), <FolderSearch size={18} />, strays],
@@ -607,6 +653,18 @@ export function Library() {
           ["updates", t("Updates"), tabs.updates.length + baseUpdates.length],
         ]}
       />
+      {rollbacks.length > 0 && (
+        <div className="rollback-bar">
+          <RotateCcw size={16} aria-hidden />
+          <div>
+            <b>{t("Just updated: {name}", { name: rollbacks[0].name })}</b>
+            <small>{t("The version before ({v}) is backed up. Put it back with one click if something is wrong.", { v: rollbacks[0].oldVersion ?? "?" })}</small>
+          </div>
+          <Button kind="fix" busy={rolling === rollbacks[0].backupId} disabled={s.boot.runner?.running} onClick={() => void rollBack(rollbacks[0])}>
+            {t("Roll back")}
+          </Button>
+        </div>
+      )}
       {s.installed.length > 0 && (
         <div className="tools slim">
           <label className="search">
@@ -770,6 +828,8 @@ export function Library() {
               </ul>
             )}
             {tool === "sets" && <Sets />}
+            {tool === "order" && <LoadOrder />}
+            {tool === "presets" && <Presets />}
             {tool === "loaders" && foundations}
             {tool === "folders" &&
               (strays ? (

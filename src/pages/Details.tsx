@@ -9,6 +9,7 @@ import { useLiveText } from "../live";
 import { said } from "../modtext";
 import { t, tr } from "../i18n";
 import { EngineMenu } from "../EngineMenu";
+import { healthName, healthOf } from "../health";
 import { Art, Button, Category, Empty, Fav, StarIt, Findings, Get, Link, Lists, ModCard, Modal, Tabs, useStore, verdictLook, verdictText, RunList } from "../ui";
 
 const RAW: Record<string, (r: string) => string> = {
@@ -158,6 +159,15 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
   const here = s.installed.find((i) => i.record.info.uid === uid);
   const listed = s.catalogue?.mods.find((m) => m.uid === uid);
   const mod = listed ?? here?.record.info;
+  const vote = set.healthVotes?.[uid];
+  const health = mod ? healthOf(mod, here, set.healthVotes) : null;
+  const voteHealth = (v: string) =>
+    void s.attempt(async () => {
+      const votes = { ...(set.healthVotes ?? {}) };
+      if (votes[uid] === v) delete votes[uid];
+      else votes[uid] = v;
+      s.setBoot(await api.saveSettings({ ...set, healthVotes: votes }));
+    }, t("Saved"));
   const words = listed?.runners ?? here?.runners;
   const repo = mod?.repo;
   /** Its page lists versions, but only a person may download there. */
@@ -247,6 +257,11 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
         <div>
           <Category id={mod.category} />
           <h1>{said(mod).name}</h1>
+          {health && (
+            <p className="health-why">
+              <span className={`hbadge ${health.label}`}>{healthName(health)}</span> <small>{health.why}</small>
+            </p>
+          )}
           {said(mod).name !== mod.name && <p className="soft">{t("Original name: {name}. Translated by Palm.", { name: mod.name })}</p>}
           <p className="soft">{t("by {author}", { author: mod.author || t("unknown") })}</p>
           <p>{said(mod).summary || (told && !repo ? "" : t("The author has not written a summary."))}</p>
@@ -403,6 +418,15 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
             <dt>{t("Listed by")}</dt>
             <dd>{t(SOURCES[mod.source] ?? mod.source)}</dd>
           </dl>
+          <h3>{t("How does it run for you?")}</h3>
+          <p className="soft">{t("Kept on this PC only and used for the 稳定 / 实验 label.")}</p>
+          <div className="row health-vote">
+            {([["stable", t("Runs stable")], ["slow", t("Lower FPS")], ["crash", t("Crashed")]] as const).map(([v, label]) => (
+              <Button key={v} kind={vote === v ? "main" : "quiet"} onClick={() => voteHealth(v)}>
+                {label}
+              </Button>
+            ))}
+          </div>
           {words && (
             <>
               <h3>{t("Works on your runner?")}</h3>

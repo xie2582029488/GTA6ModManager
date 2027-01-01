@@ -493,6 +493,12 @@ export function SettingsPage() {
               ))}
             </select>
           </Line>
+          <Line
+            name={t("Prefer fast sources")}
+            text={t("A source whose last real read took 8 seconds or longer is answered from its cache during automatic refreshes, so it no longer holds the others up. The ↻ button on the market still asks every site again.")}
+          >
+            <Switch on={set.autoFastSources ?? true} label={t("Prefer fast sources")} onChange={(v) => void save({ autoFastSources: v })} />
+          </Line>
           {s.boot.sources.map((x) => {
             const state = s.catalogue?.sources.find((i) => i.id === x.id);
             return (
@@ -502,7 +508,7 @@ export function SettingsPage() {
                 text={
                   <>
                     {tr(x.access)} <Link url={x.home}>{t("Visit site")}</Link>
-                    {state?.fetchedAt ? `. ${t("{n} mods, read {when}.", { n: state.count, when: ago(state.fetchedAt) })}` : ""}{readTime(state?.tookMs)}
+                    {state?.fetchedAt ? `. ${t("{n} mods, read {when}.", { n: state.count, when: ago(state.fetchedAt) })}` : ""}{readTime(state?.tookMs)}{state?.skipped ? ` · ${t("slow, answered from cache")}` : state?.slow ? ` · ${t("slow source")}` : ""}
                   </>
                 }
               >
@@ -529,7 +535,7 @@ export function SettingsPage() {
                 text={
                   <>
                     <span className="path">{x.home}</span>
-                    {state?.fetchedAt ? `. ${t("{n} mods, read {when}.", { n: state.count, when: ago(state.fetchedAt) })}` : why || `. ${tr(x.access)}`}{readTime(state?.tookMs)}
+                    {state?.fetchedAt ? `. ${t("{n} mods, read {when}.", { n: state.count, when: ago(state.fetchedAt) })}` : why || `. ${tr(x.access)}`}{readTime(state?.tookMs)}{state?.skipped ? ` · ${t("slow, answered from cache")}` : state?.slow ? ` · ${t("slow source")}` : ""}
                   </>
                 }
               >
@@ -595,6 +601,16 @@ export function SettingsPage() {
           </Line>
           <Line name={t("Start GTA6 Mod Manager with Windows")} text={t("Only adds an entry to your own start-up list; turn it off here any time.")}>
             <Switch on={!!set.autoStart} label={t("Start GTA6 Mod Manager with Windows")} onChange={(v) => void save({ autoStart: v })} />
+          </Line>
+          <Line name={t("Global hotkey to bring the window back")} text={t("Works from any program and while the window waits in the tray. If another program already uses the key, nothing changes and a message says so.")}>
+            <select value={set.hotkey ?? "Ctrl+Alt+G"} aria-label={t("Global hotkey to bring the window back")} onChange={(e) => void save({ hotkey: e.target.value })}>
+              <option value="off">{t("Off")}</option>
+              {["Ctrl+Alt+G", "Ctrl+Shift+G", "Ctrl+Alt+M", "Alt+F9", "F9"].map((h) => (
+                <option key={h} value={h}>
+                  {h}
+                </option>
+              ))}
+            </select>
           </Line>
         </section>
       )}

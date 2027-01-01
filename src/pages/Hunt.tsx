@@ -95,7 +95,7 @@ export function Hunt({ onClose }: { onClose: () => void }) {
             </ol>
             <div className="row">
               {!s.boot.runner?.custom && (
-                <Button icon={<Play size={15} fill="currentColor" />} busy={s.starting} disabled={stop} onClick={s.playGame}>
+                <Button icon={<Play size={15} fill="currentColor" />} busy={s.starting} disabled={stop} onClick={() => s.playGame()}>
                   {playLabel(s.boot)}
                 </Button>
               )}

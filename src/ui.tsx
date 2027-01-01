@@ -6,6 +6,7 @@ import type { usePacks } from "./packs";
 import type { AiCase } from "./pages/AskAi";
 import { en, locale, t, tn, tr } from "./i18n";
 import { liveOn, translatable, useLiveMany } from "./live";
+import { healthName, healthOf } from "./health";
 import { named, said } from "./modtext";
 import { play } from "./sound";
 
@@ -33,8 +34,10 @@ export type Store = {
   /** The tab last used on each page. */
   views: Partial<Record<Page, string>>;
   setView: (p: Page, view: string) => void;
-  /** Start the game, open the launcher, or ask for one when none is known. */
-  playGame: () => void;
+  /** Start the game, open the launcher, or ask for one when none is known. `force` skips the startup check. */
+  playGame: (force?: boolean) => void;
+  /** Run the startup check ("启动前体检") without starting the game. */
+  preflight: () => void;
   /** Show and install mods for another runner set up before, such as Shadder. */
   useRunner: (exe: string) => Promise<void>;
   starting: boolean;
@@ -666,6 +669,14 @@ export function ModCard({ mod, full }: { mod: Listed; full?: boolean }) {
         <div className="top">
           <Category id={mod.category} />
           <SourceTag mod={mod} />
+          {(() => {
+            const tag = healthOf(mod, s.installed.find((i) => i.record.info.uid === mod.uid), s.boot.settings.healthVotes);
+            return tag ? (
+              <span className={`hbadge ${tag.label}`} title={tag.why}>
+                {healthName(tag)}
+              </span>
+            ) : null;
+          })()}
         </div>
         <h3>
           <button type="button" title={mod.name} onClick={() => s.openMod(mod.uid)}>

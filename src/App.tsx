@@ -37,6 +37,7 @@ import { AskAi, type AiCase } from "./pages/AskAi";
 import { crashDraft, Report } from "./pages/Report";
 import { Suggest } from "./pages/Suggest";
 import { Inbox, InboxGuide } from "./pages/Inbox";
+import { Preflight } from "./Preflight";
 import { note, reported, setReported } from "./problems";
 
 // The look chosen last time, so the start screen has it before the settings are read.
@@ -154,6 +155,8 @@ export function App() {
   const [legal, setLegal] = useState(false);
   const [vodka, setVodka] = useState(false);
   const [word, setWord] = useState(false);
+  /** Open when the startup check runs: started by the Play button (autoStart) or opened on its own. */
+  const [checkup, setCheckup] = useState<{ autoStart: boolean } | null>(null);
   const [updating, setUpdating] = useState(false);
   const main = useRef<HTMLElement>(null);
   // How far each screen was scrolled when a mod was opened from it, so Back lands on the same spot.
@@ -264,8 +267,21 @@ export function App() {
       toast(t("{name} is installed", { name }));
       if (added.length) toast(t("{name} brought new parts: {list}. To leave them out, open the mod in Your mods and press Choose parts under Advanced.", { name, list: added.join(", ") }), true);
       await reload();
+      // An update keeps the version before in a backup set: offer the one-click rollback right in the toast.
+      const rb = (await api.updateRollbacks().catch(() => [])).find((r) => r.name === name);
+      if (rb) {
+        toast(t("{name} was updated to {now}. The old version is backed up.", { name, now: rb.nowVersion ?? "?" }), false, {
+          label: t("Roll back"),
+          run: () => {
+            void attempt(async () => {
+              await api.restore(rb.backupId);
+              await reload();
+            }, t("Rolled back to the version before the update"));
+          },
+        });
+      }
     },
-    [toast, reload],
+    [toast, reload, attempt],
   );
   const [ai, setAi] = useState<AiCase | null>(null);
   // A failed install offers a ready request for an AI assistant, so its toast stays until dismissed.
@@ -488,14 +504,9 @@ export function App() {
 
   useLayoutEffect(() => void main.current?.scrollTo(0, scrolled.current[mod ?? page] ?? 0), [page, mod]);
 
-  const playGame = useCallback(async () => {
-    if (!boot) return;
-    const { launcher, settings } = boot;
-    if (!launcher) {
-      const p = await pickLauncher();
-      if (p) await attempt(async () => setBoot(await api.saveSettings({ ...settings, launcherExe: p })), t("Launcher set"));
-      return;
-    }
+  const startNow = useCallback(async () => {
+    if (!boot || !boot.launcher) return;
+    const { launcher } = boot;
     setStarting(true);
     play("start");
     const ok = await attempt(api.startGame, launcher.direct ? t("Starting the game") : t("Opening {name}. Press Play there.", { name: launcher.name }));
@@ -505,6 +516,22 @@ export function App() {
       void reload();
     }, ok ? 6000 : 0);
   }, [boot, attempt, reload]);
+
+  // 启动前体检：Play opens the check first; it only starts the game once every line is green.
+  const playGame = useCallback(async (force?: boolean) => {
+    if (!boot) return;
+    const { launcher, settings } = boot;
+    if (!launcher) {
+      const p = await pickLauncher();
+      if (p) await attempt(async () => setBoot(await api.saveSettings({ ...settings, launcherExe: p })), t("Launcher set"));
+      return;
+    }
+    if (!force) {
+      setCheckup({ autoStart: true });
+      return;
+    }
+    await startNow();
+  }, [boot, attempt, startNow]);
 
   // Another runner has its own VISE and ViceHook, so what was found for the last one no longer holds.
   const checked = useRef(false);
@@ -587,7 +614,8 @@ export function App() {
           delete scrolled.current[uid];
           setTrail((t) => [...t.slice(0, -1), uid]);
         },
-        playGame: () => void playGame(),
+        playGame: (force) => void playGame(force),
+        preflight: () => setCheckup({ autoStart: false }),
         useRunner: async (exe) => {
           if (await attempt(async () => setBoot(await api.saveSettings({ ...boot.settings, runnerExe: exe })))) await reload();
         },
@@ -810,7 +838,7 @@ export function App() {
               </button>
             )}
             {boot.runner && !boot.runner.custom && (
-              <button type="button" className="rail-play" title={playLabel(boot)} aria-label={playLabel(boot)} disabled={starting || boot.runner.running} onClick={store.playGame}>
+              <button type="button" className="rail-play" title={playLabel(boot)} aria-label={playLabel(boot)} disabled={starting || boot.runner.running} onClick={() => store.playGame()}>
                 <Play size={19} fill="currentColor" />
                 {wide && <span>{playLabel(boot)}</span>}
               </button>
@@ -888,6 +916,7 @@ export function App() {
       {inbox && mail && <Inbox mail={mail} guide={guide === "opened"} onMail={onMail} reload={readMail} onClose={() => (setInbox(false), setGuide("done"))} />}
       {suggesting && <Suggest onClose={() => setSuggesting(false)} />}
       {reporting && <Report start={reporting} repo={boot.repo} version={boot.version} onClose={() => setReporting(null)} />}
+      {checkup && store && <Preflight autoStart={checkup.autoStart} onClose={() => setCheckup(null)} />}
       {finding && <Finder onClose={() => setFinding(false)} />}
       {vodka && store && (
         <VodkaWarning
