@@ -7,7 +7,8 @@ import { byFeatured } from "./Discover";
 import { ModUse } from "./Keys";
 import { useLiveText } from "../live";
 import { said } from "../modtext";
-import { t, tr, translated } from "../i18n";
+import { t, tr } from "../i18n";
+import { EngineMenu } from "../EngineMenu";
 import { Art, Button, Category, Empty, Fav, StarIt, Findings, Get, Link, Lists, ModCard, Modal, Tabs, useStore, verdictLook, verdictText, RunList } from "../ui";
 
 const RAW: Record<string, (r: string) => string> = {
@@ -17,8 +18,6 @@ const RAW: Record<string, (r: string) => string> = {
   gtahub: (r) => `https://git.gtahub.st/${r}/raw/HEAD/`,
   gitlab: (r) => `https://gitlab.com/${r}/-/raw/HEAD/`,
 };
-/** These sites turn Google Translate away. */
-const NOT_TRANSLATED = ["codeberg", "codefloe"];
 const absolute = (url: string | undefined, base: string) => {
   try {
     return new URL(url ?? "", base).href;
@@ -222,8 +221,7 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
   const author = mod.author ? rest.filter((m) => m.author === mod.author).slice(0, 3) : [];
   const alike = ["other", "unsorted"].includes(mod.category) ? [] : rest.filter((m) => m.category === mod.category && !author.includes(m)).slice(0, 3);
   // A repository's page shows the README, which is the description.
-  const source = mod.repoUrl || mod.page;
-  const watch = report?.findings.filter((f) => f.level === "warn" || f.level === "block").length;
+    const watch = report?.findings.filter((f) => f.level === "warn" || f.level === "block").length;
 
   return (
     <div className="details">
@@ -281,11 +279,9 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
       />
       <div className="split">
         <section className="panel">
-          {view === "about" && source && !NOT_TRANSLATED.includes(mod.forge) && (
+          {view === "about" && (
             <div className="row">
-              <Button kind="quiet" icon={<Languages size={15} />} title={t("Opens its page in Google Translate, in your browser")} onClick={() => void s.attempt(() => api.openUrl(translated(source)))}>
-                {t("Translate with Google")}
-              </Button>
+              <EngineMenu />
               {about && (
                 <Button kind="quiet" icon={<Copy size={15} />} title={t("Copies the description, so you can paste it into any translator")} onClick={() => void s.attempt(() => navigator.clipboard.writeText(about), t("Copied"))}>
                   {t("Copy description")}

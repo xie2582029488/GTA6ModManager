@@ -6,12 +6,13 @@ import { api, MOD_FILES, pickLauncher, unread, versionText, type Boot, type Cata
 import { again, useInstaller, type Failed } from "./install";
 import { usePacks } from "./packs";
 import { en, resolve, setLang, t, tn, tr } from "./i18n";
-import { loadModTexts } from "./modtext";
+import { loadModTexts, useModTextTick } from "./modtext";
+import { setTranslateEngine } from "./live";
 import { stayCounted } from "./open";
 import { play, press, setSounds } from "./sound";
 import { Splash, type Stage } from "./Splash";
 import { Button, Ctx, inUse, Modal, playLabel, shownList, type Page, type Store } from "./ui";
-import logo from "./logo.svg";
+import { Logo } from "./Logo";
 import { Home } from "./pages/Home";
 import { Discover } from "./pages/Discover";
 import { Details } from "./pages/Details";
@@ -79,7 +80,7 @@ function Titlebar({ active }: { active: number }) {
   return (
     <div className="titlebar" data-tauri-drag-region>
       <span data-tauri-drag-region>
-        <img className="tb-logo" src={logo} alt="" width={20} height={20} data-tauri-drag-region />
+        <Logo className="tb-logo" size={20} />
         GTA6 模组管理器
         {active > 0 && (
           <small data-tauri-drag-region title={t("People who have Palm open right now")}>
@@ -480,6 +481,7 @@ export function App() {
     const scale = Number(boot.settings.uiScale || 100);
     document.documentElement.style.setProperty("zoom", String((Number.isFinite(scale) && scale >= 50 ? scale : 100) / 100));
     setSounds(boot.settings.sounds);
+    setTranslateEngine(boot.settings.translateEngine);
     document.documentElement.dataset.still = String(boot.settings.reduceMotion);
     localStorage.setItem(LOOK, JSON.stringify({ accent: boot.settings.accent, still: String(boot.settings.reduceMotion) }));
   }, [boot]);
@@ -670,6 +672,8 @@ export function App() {
   const spoken = resolve(boot?.settings.language);
   setLang(spoken);
   const [, textsCame] = useState(false);
+  // Market names and summaries translated on the spot arrive later; this brings them on screen.
+  useModTextTick();
   useEffect(() => {
     if (spoken === "zh") void loadModTexts().then(() => textsCame(true), () => {});
   }, [spoken]);
@@ -678,7 +682,7 @@ export function App() {
       <>
         <Titlebar active={open} />
         <div className="fatal" role="alert">
-          <img src={logo} alt="" width={64} height={64} />
+          <Logo size={64} />
           <p>{t("Palm could not start: {why}", { why: tr(fatal) })}</p>
           <p className="soft">{t("Your mods are not affected.")}</p>
           <Button kind="main" onClick={() => location.reload()}>
@@ -702,7 +706,7 @@ export function App() {
       <>
         <Titlebar active={open} />
         <div className="fatal" role="alert">
-          <img src={logo} alt="" width={64} height={64} />
+          <Logo size={64} />
           <h1>{updating ? t("Updating Palm to {version}", { version: palmUpdate ?? "" }) : t("This Palm is too old")}</h1>
           <p>{updating ? t("It restarts by itself.") : t("You have {have}. Update to {version} to go on using Palm.", { have: versionText(boot), version: palmUpdate ?? "" })}</p>
           <p className="soft">{t("Your mods are not affected.")}</p>
@@ -771,7 +775,7 @@ export function App() {
                 setWide(!wide);
               }}
             >
-              <img src={logo} alt="" width={34} height={34} />
+              <Logo size={34} />
               {wide && <b>{t("Mod manager")}</b>}
             </button>
             {RAIL.map(([id, name, Icon]) => {
@@ -944,7 +948,7 @@ export function App() {
       )}
       {updating && (
         <div className="updating" role="status">
-          <img src={logo} alt="" width={84} height={84} />
+          <Logo size={84} />
           <b>{t("Updating Palm to {version}", { version: palmUpdate ?? "" })}</b>
           <small>{t("It restarts by itself.")}</small>
         </div>

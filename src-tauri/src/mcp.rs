@@ -31,6 +31,8 @@ pub struct McpClient {
     pub exists: bool,
     /// This program is already written into its settings.
     pub connected: bool,
+    /// Found on the PC, but it only takes a pasted JSON (such as Doubao): shown so the user sees it and copies.
+    pub manual: bool,
 }
 
 #[derive(Clone)]
@@ -72,12 +74,45 @@ fn view(s: &Spec) -> McpClient {
     let installed = s.path.parent().is_some_and(|d| d.is_dir());
     let exists = s.path.is_file();
     let connected = exists && fsx::read_json::<Value>(&s.path).ok().is_some_and(|v| v[s.key].get(SERVER).is_some());
-    McpClient { id: s.id.into(), name: s.name.into(), path: s.path.display().to_string(), installed, exists, connected }
+    McpClient { id: s.id.into(), name: s.name.into(), path: s.path.display().to_string(), installed, exists, connected, manual: false }
 }
 
 /// The clients on this PC, with whether this program is already in their settings.
 pub fn clients() -> Vec<McpClient> {
-    clients_in(env_dir("APPDATA"), env_dir("USERPROFILE").or_else(|| env_dir("HOME")))
+    let mut v = clients_in(env_dir("APPDATA"), env_dir("USERPROFILE").or_else(|| env_dir("HOME")));
+    v.extend(found_others());
+    v
+}
+
+/// AI apps found on this PC that keep their MCP servers somewhere this program cannot write. They are
+/// only reported, so the connect window can show them with the JSON to paste into their own settings.
+fn found_others() -> Vec<McpClient> {
+    let local = env_dir("LOCALAPPDATA");
+    let roam = env_dir("APPDATA");
+    let home = env_dir("USERPROFILE").or_else(|| env_dir("HOME"));
+    let mut v = Vec::new();
+    let mut push = |id: &str, name: &str, hit: Option<PathBuf>| {
+        if let Some(path) = hit {
+            v.push(McpClient { id: id.into(), name: name.into(), path: path.display().to_string(), installed: true, exists: false, connected: false, manual: true });
+        }
+    };
+    push(
+        "doubao",
+        "豆包 (Doubao)",
+        [
+            local.as_ref().map(|p| p.join("Doubao")),
+            local.as_ref().map(|p| p.join("Programs").join("Doubao")),
+            roam.as_ref().map(|p| p.join("Doubao")),
+            roam.as_ref().map(|p| p.join("Microsoft").join("Windows").join("Start Menu").join("Programs").join("豆包.lnk")),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|p| p.exists()),
+    );
+    push("cherry", "Cherry Studio", roam.as_ref().map(|p| p.join("CherryStudio")).filter(|p| p.exists()));
+    push("chatbox", "Chatbox", local.as_ref().map(|p| p.join("Chatbox")).filter(|p| p.exists()));
+    push("claude_code", "Claude Code", home.as_ref().map(|p| p.join(".claude")).filter(|p| p.exists()));
+    v
 }
 
 pub fn clients_in(appdata: Option<PathBuf>, home: Option<PathBuf>) -> Vec<McpClient> {

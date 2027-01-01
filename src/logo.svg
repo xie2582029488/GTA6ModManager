@@ -1,27 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 150" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img">
 <title>GTA6 模组管理器</title>
 <defs>
-  <clipPath id="sq"><rect width="150" height="150" rx="32"/></clipPath>
-  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#1b1440"/>
-    <stop offset="0.55" stop-color="#3e1e52"/>
-    <stop offset="1" stop-color="#ff6fae"/>
+  <linearGradient id="stroke" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#ff6fae"/>
+    <stop offset="0.5" stop-color="#7fb4ff"/>
+    <stop offset="1" stop-color="#3fe0ff"/>
   </linearGradient>
-  <linearGradient id="vi" gradientUnits="userSpaceOnUse" x1="34" y1="48" x2="122" y2="114">
-    <stop offset="0" stop-color="#3fe0ff"/>
-    <stop offset="0.55" stop-color="#9fb6ff"/>
-    <stop offset="1" stop-color="#ff6fae"/>
+  <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#1c1638"/>
+    <stop offset="1" stop-color="#0b1024"/>
   </linearGradient>
+  <radialGradient id="tint" cx="0.5" cy="0.18" r="0.8">
+    <stop offset="0" stop-color="#ff6fae" stop-opacity="0.42"/>
+    <stop offset="1" stop-color="#ff6fae" stop-opacity="0"/>
+  </radialGradient>
 </defs>
-<g clip-path="url(#sq)">
-  <rect width="150" height="150" fill="url(#bg)"/>
-  <circle cx="122" cy="24" r="46" fill="#ff9a5c" opacity="0.55"/>
-  <circle cx="20" cy="132" r="54" fill="#3fe0ff" opacity="0.32"/>
-  <path d="M22 122 C46 88 76 70 108 62 C88 76 70 92 56 116 Z" fill="#0b0f1a" opacity="0.8"/>
-  <path d="M30 120 C52 98 80 86 112 84 C92 92 70 102 50 122 Z" fill="#0b0f1a" opacity="0.55"/>
-  <g fill="none" stroke="url(#vi)" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M40 60 L64 108 L88 60" stroke-width="16"/>
-    <path d="M110 60 V108" stroke-width="16"/>
-  </g>
+<rect x="4" y="4" width="120" height="120" rx="30" fill="url(#tile)"/>
+<rect x="4" y="4" width="120" height="120" rx="30" fill="url(#tint)"/>
+<rect x="4" y="4" width="120" height="120" rx="30" fill="none" stroke="url(#stroke)" stroke-opacity="0.75" stroke-width="3.5"/>
+<g fill="none" stroke="url(#stroke)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M66 45.5 A24.5 24.5 0 1 0 67.5 79 L67.5 65.5 L51 65.5"/>
+  <path d="M108 40 C92 46 78 60 78 78"/>
+  <circle cx="92" cy="78" r="16"/>
 </g>
 </svg>

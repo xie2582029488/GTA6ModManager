@@ -2,7 +2,7 @@ import { useState } from "react";
 import { FolderOpen, FolderSearch } from "lucide-react";
 import { api, pickFolder, pickRunner, type Candidate } from "../api";
 import { Button, useStore } from "../ui";
-import logo from "../logo.svg";
+import { Logo } from "../Logo";
 import { t } from "../i18n";
 import { Loaders } from "./Loaders";
 import { isVodka } from "./Vodka";
@@ -77,7 +77,7 @@ export function Setup() {
     return (
       <div className="setup">
         <div className="intro">
-          <img src={logo} alt="" width={92} height={92} />
+          <Logo size={92} />
           <h1>{t("Foundations")}</h1>
           <p>{t("Most mods run on VISE or ViceHook. Palm shows what your runner already has and installs what is missing. You can skip this and do it later in Settings.")}</p>
         </div>
@@ -99,7 +99,7 @@ export function Setup() {
   return (
     <div className="setup">
       <div className="intro">
-        <img src={logo} alt="" width={92} height={92} />
+        <Logo size={92} />
         <h1>{t("Welcome to Palm")}</h1>
         <p>{t("Palm doesn't include or download GTA VI. Supply your own game files, then set your folders so Palm knows where to install mods.")}</p>
         <Button icon={<FolderSearch size={16} />} busy={busy} onClick={search}>

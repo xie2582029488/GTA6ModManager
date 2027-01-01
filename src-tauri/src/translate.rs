@@ -10,9 +10,9 @@ use std::{
     collections::HashMap,
     sync::{
         LazyLock, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -31,9 +31,53 @@ const PIECE: usize = 1200;
 /// How many pieces go to the translators at the same time. A long readme is mostly short paragraphs,
 /// each its own piece: sending several side by side is what makes it quick.
 const BOTH: usize = 8;
-/// The translators, in the order they are tried.
-const ENGINES: usize = 4;
-const NAMES: [&str; ENGINES] = ["Bing", "Caiyun", "Youdao", "MyMemory"];
+/// The translators, in the order they are tried when nothing is known about their speed yet.
+const ENGINES: usize = 6;
+const NAMES: [&str; ENGINES] = ["Bing", "Bing 全球", "彩云小译", "有道", "MyMemory", "Google"];
+const IDS: [&str; ENGINES] = ["bing", "bing_global", "caiyun", "youdao", "mymemory", "google"];
+/// How long each translator took to answer its last request, in milliseconds. 0: not measured yet;
+/// `FAILED`: it did not answer. Auto mode picks the fastest that answered.
+static SPEED: [AtomicU64; ENGINES] = [const { AtomicU64::new(0) }; ENGINES];
+/// A translator that did not answer is ranked after all that did.
+const FAILED: u64 = 60_000;
+/// Assumed speed of a translator not measured yet, so a fast measured one goes before it.
+const UNSEEN: u64 = 3000;
+
+/// The engine with this id, or `None` for auto and unknown ids.
+fn engine_index(id: &str) -> Option<usize> {
+    if id == "auto" || id.is_empty() {
+        return None;
+    }
+    IDS.iter().position(|x| x == &id)
+}
+
+/// In what order to ask the translators for one piece: the chosen engine first when the user picked
+/// one, then the rest — in auto mode the quickest that answered first.
+fn try_order(chosen: Option<usize>) -> Vec<usize> {
+    let mut rest: Vec<usize> = (0..ENGINES).collect();
+    rest.sort_by_key(|&i| match SPEED[i].load(Ordering::Relaxed) {
+        0 => UNSEEN,
+        l => l,
+    });
+    if let Some(c) = chosen {
+        rest.retain(|&i| i != c);
+        rest.insert(0, c);
+    } else {
+        // A translator that just answered goes first while nobody has been timed yet.
+        let last = PREFERRED.load(Ordering::Relaxed) % ENGINES;
+        if SPEED[last].load(Ordering::Relaxed) == 0 {
+            rest.retain(|&i| i != last);
+            rest.insert(0, last);
+        }
+    }
+    rest
+}
+
+/// Not answering because the input is too long or shaped wrong says nothing about its speed.
+fn slow_blame(e: &anyhow::Error) -> bool {
+    let m = format!("{e:#}");
+    !(m.contains("Too long") || m.contains("joins lines") || m.contains("set up for Chinese"))
+}
 /// How long a Bing page's token is used before a fresh one is fetched.
 const SESSION_FOR: u64 = 40 * 60;
 /// Where finished translations are kept on disk (beside the other caches).
@@ -85,18 +129,18 @@ fn remember(net: &Net, k: &str, t: &Translation) {
 }
 
 /// Translate `text` into Chinese, from the cache when it was translated before.
-pub async fn or_translate(net: &Net, text: &str, to: &str) -> Result<Translation> {
+pub async fn or_translate(net: &Net, text: &str, to: &str, engine: Option<&str>) -> Result<Translation> {
     let k = key(to, text);
     if let Some(done) = hit(net, &k) {
         return Ok(done);
     }
-    let out = translate(&net.client, text, to).await?;
+    let out = translate(&net.client, text, to, engine).await?;
     remember(net, &k, &out);
     Ok(out)
 }
 
 /// Short texts, several at a time, in the order given; `None` for one every translator refused.
-pub async fn or_translate_many(net: &Net, texts: &[String], to: &str) -> Vec<Option<Translation>> {
+pub async fn or_translate_many(net: &Net, texts: &[String], to: &str, engine: Option<&str>) -> Vec<Option<Translation>> {
     let texts: Vec<String> = texts.iter().take(64).cloned().collect();
     let jobs = texts.into_iter().map(|t| async move {
         if t.trim().is_empty() {
@@ -106,7 +150,7 @@ pub async fn or_translate_many(net: &Net, texts: &[String], to: &str) -> Vec<Opt
         if let Some(done) = hit(net, &k) {
             return Some(done);
         }
-        match translate(&net.client, &t, to).await {
+        match translate(&net.client, &t, to, engine).await {
             Ok(res) => {
                 remember(net, &k, &res);
                 Some(res)
@@ -285,18 +329,18 @@ struct Session {
     at: u64,
 }
 
-static BING: LazyLock<Mutex<Option<Session>>> = LazyLock::new(|| Mutex::new(None));
+static BING: LazyLock<Mutex<HashMap<&'static str, Session>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-async fn bing_session(client: &reqwest::Client, again: bool) -> Result<Session> {
+async fn bing_session(client: &reqwest::Client, host: &'static str, again: bool) -> Result<Session> {
     if !again {
-        if let Some(s) = BING.lock().unwrap().as_ref() {
+        if let Some(s) = BING.lock().unwrap().get(host) {
             if unix().saturating_sub(s.at) < SESSION_FOR {
                 return Ok(s.clone());
             }
         }
     }
     let resp = client
-        .get("https://cn.bing.com/translator")
+        .get(format!("https://{host}/translator"))
         .header(reqwest::header::USER_AGENT, UA)
         .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
         .timeout(Duration::from_secs(20))
@@ -312,25 +356,25 @@ async fn bing_session(client: &reqwest::Client, again: bool) -> Result<Session> 
     let m = helper.captures(&html).context("Bing's page changed: no key")?;
     let ig = ig.captures(&html).map(|c| c[1].to_string()).context("Bing's page changed: no IG")?;
     let s = Session { ig, key: m[1].to_string(), token: m[2].to_string(), cookie: cookie.join("; "), at: unix() };
-    *BING.lock().unwrap() = Some(s.clone());
+    BING.lock().unwrap().insert(host, s.clone());
     Ok(s)
 }
 
-async fn bing(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+async fn bing(client: &reqwest::Client, host: &'static str, text: &str, to: &str) -> Result<String> {
     ensure!(text.chars().count() <= 4000, "Too long for Bing");
     let to = if to == "zh" { "zh-Hans" } else { to };
     let mut wrong = String::new();
     for attempt in 0..2 {
-        let s = bing_session(client, attempt > 0).await?;
+        let s = bing_session(client, host, attempt > 0).await?;
         let form = format!("fromLang=auto-detect&text={}&to={}&token={}&key={}", enc(text), enc(to), s.token, s.key);
-        let url = format!("https://cn.bing.com/ttranslatev3?isVertical=1&&IG={}&IID=translator.5023", s.ig);
+        let url = format!("https://{host}/ttranslatev3?isVertical=1&&IG={}&IID=translator.5023", s.ig);
         let resp = client
             .post(&url)
             .header(reqwest::header::USER_AGENT, UA)
             .header("Accept", "*/*")
             .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-            .header("Origin", "https://cn.bing.com")
-            .header("Referer", "https://cn.bing.com/translator")
+            .header("Origin", format!("https://{host}"))
+            .header("Referer", format!("https://{host}/translator"))
             .header("Cookie", &s.cookie)
             .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .timeout(Duration::from_secs(25))
@@ -348,11 +392,33 @@ async fn bing(client: &reqwest::Client, text: &str, to: &str) -> Result<String> 
             }
         }
         wrong = format!("Bing answered {status}");
-        *BING.lock().unwrap() = None;
+        BING.lock().unwrap().remove(host);
     }
     bail!("{wrong}")
 }
 
+// ---------------------------------------------------------------------------------------------
+// Google: the gtx endpoint the translate box uses, one plain GET. Unreachable where Google is
+// blocked, so it is marked as not answering then and auto mode passes it over.
+
+async fn google(client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
+    ensure!(text.chars().count() <= 1500, "Too long for Google");
+    let tl = if to == "zh" { "zh-CN" } else { to };
+    let url = format!("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={tl}&dt=t&q={}", enc(text));
+    let resp = client.get(&url).header(reqwest::header::USER_AGENT, UA).timeout(Duration::from_secs(8)).send().await.context("Google did not answer")?;
+    ensure!(resp.status().is_success(), "Google answered with error {}", resp.status().as_u16());
+    let v: Value = resp.json().await.context("Google sent no JSON")?;
+    let mut out = String::new();
+    if let Some(parts) = v.get(0).and_then(|x| x.as_array()) {
+        for p in parts {
+            if let Some(s) = p.get(0).and_then(|x| x.as_str()) {
+                out.push_str(s);
+            }
+        }
+    }
+    ensure!(!out.trim().is_empty(), "Google sent nothing");
+    Ok(out)
+}
 // ---------------------------------------------------------------------------------------------
 // Caiyun: the web translator's own endpoint, one small token.
 
@@ -461,17 +527,44 @@ async fn mymemory(client: &reqwest::Client, text: &str, to: &str) -> Result<Stri
 
 async fn run(engine: usize, client: &reqwest::Client, text: &str, to: &str) -> Result<String> {
     match engine {
-        0 => bing(client, text, to).await,
-        1 => caiyun(client, text, to).await,
-        2 => youdao(client, text, to).await,
-        _ => mymemory(client, text, to).await,
+        0 => bing(client, "cn.bing.com", text, to).await,
+        1 => bing(client, "www.bing.com", text, to).await,
+        2 => caiyun(client, text, to).await,
+        3 => youdao(client, text, to).await,
+        4 => mymemory(client, text, to).await,
+        _ => google(client, text, to).await,
     }
+}
+
+/// What one translator's speed test came to, for the list in the interface.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Probe {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// Milliseconds until it answered. 0 and `ok` false when it did not answer.
+    pub ms: u64,
+    pub ok: bool,
+}
+
+/// Asks every translator at once how fast it answers on a short greeting. The times are kept in
+/// `SPEED`, which is also what auto mode ranks the engines by.
+pub async fn probe(client: &reqwest::Client) -> Vec<Probe> {
+    let jobs = (0..ENGINES).map(|i| async move {
+        let began = Instant::now();
+        let r = tokio::time::timeout(Duration::from_secs(7), run(i, client, "Hello, world", "zh")).await;
+        let ok = matches!(&r, Ok(Ok(t)) if !t.trim().is_empty());
+        let ms = began.elapsed().as_millis() as u64;
+        SPEED[i].store(if ok { ms.max(1) } else { FAILED }, Ordering::Relaxed);
+        Probe { id: IDS[i], name: NAMES[i], ms: if ok { ms } else { 0 }, ok }
+    });
+    futures_util::stream::iter(jobs).buffered(ENGINES).collect().await
 }
 
 /// Markdown or plain text in, the same shape in Chinese: a few pieces are sent side by side, each
 /// keeping to the translator that answered last until it stops answering, and the next one takes
 /// over when it does. `engine` names the ones that helped.
-pub async fn translate(client: &reqwest::Client, text: &str, to: &str) -> Result<Translation> {
+pub async fn translate(client: &reqwest::Client, text: &str, to: &str, engine: Option<&str>) -> Result<Translation> {
     ensure!(to == "zh", "Only Chinese is translated right now");
     if text.trim().is_empty() {
         return Ok(Translation { text: text.to_string(), engine: String::new() });
@@ -480,20 +573,20 @@ pub async fn translate(client: &reqwest::Client, text: &str, to: &str) -> Result
     if !segs.iter().any(|s| matches!(s, Seg::Tr { .. })) {
         return Ok(Translation { text: text.to_string(), engine: String::new() });
     }
+    let chosen = engine.and_then(engine_index);
     let used: Mutex<Vec<&'static str>> = Mutex::new(vec![]);
     let jobs = segs.into_iter().map(|seg| {
-        let used = &used;
+        let (used, chosen) = (&used, chosen);
         async move {
             match seg {
                 Seg::Keep(s) => Ok(s),
                 Seg::Tr { raw, hidden } => {
-                    // Where the last piece that got through went: tried first for this one.
-                    let start = PREFERRED.load(Ordering::Relaxed) % ENGINES;
                     let mut last: Option<anyhow::Error> = None;
-                    for step in 0..ENGINES {
-                        let i = (start + step) % ENGINES;
+                    for i in try_order(chosen) {
+                        let began = Instant::now();
                         match run(i, client, &raw, to).await {
                             Ok(t) if !t.trim().is_empty() => {
+                                SPEED[i].store((began.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
                                 PREFERRED.store(i, Ordering::Relaxed);
                                 let mut u = used.lock().unwrap();
                                 if !u.contains(&NAMES[i]) {
@@ -501,8 +594,15 @@ pub async fn translate(client: &reqwest::Client, text: &str, to: &str) -> Result
                                 }
                                 return Ok(restore(&t, &hidden));
                             }
-                            Ok(_) => {}
-                            Err(e) => last = Some(e),
+                            Ok(_) => {
+                                SPEED[i].store(FAILED, Ordering::Relaxed);
+                            }
+                            Err(e) => {
+                                if slow_blame(&e) {
+                                    SPEED[i].store(FAILED, Ordering::Relaxed);
+                                }
+                                last = Some(e);
+                            }
                         }
                     }
                     let why = last.map(|e| format!("{e:#}")).unwrap_or_else(|| "no translator answered".into());
@@ -603,7 +703,7 @@ mod tests {
         for n in [1usize, 6, 12] {
             let text: String = para.repeat(n);
             let began = std::time::Instant::now();
-            let r = bing(&client, &text, "zh").await;
+            let r = bing(&client, "cn.bing.com", &text, "zh").await;
             println!("{n} lines ({} chars) one Bing call: {:?} in {:.1} s", text.chars().count(), r.as_ref().map(|t| t.chars().count()), began.elapsed().as_secs_f32());
         }
         // Three at once, as translate() sends them.
@@ -611,7 +711,7 @@ mod tests {
         let a = para.repeat(6);
         let b = para.repeat(7);
         let c = para.repeat(8);
-        let (ra, rb, rc) = tokio::join!(bing(&client, &a, "zh"), bing(&client, &b, "zh"), bing(&client, &c, "zh"));
+        let (ra, rb, rc) = tokio::join!(bing(&client, "cn.bing.com", &a, "zh"), bing(&client, "cn.bing.com", &b, "zh"), bing(&client, "www.bing.com", &c, "zh"));
         println!("three at once: {:?} {:?} {:?} in {:.1} s", ra.as_ref().map(|t| t.len()), rb.as_ref().map(|t| t.len()), rc.as_ref().map(|t| t.len()), began.elapsed().as_secs_f32());
     }
 
@@ -623,7 +723,7 @@ mod tests {
         // About 7.5 KB: like a long README, cut into three pieces that go out side by side.
         let doc = format!("# Bank Heist\n\n{}", para.repeat(35));
         let began = std::time::Instant::now();
-        let r = translate(&client, &doc, "zh").await.unwrap();
+        let r = translate(&client, &doc, "zh", None).await.unwrap();
         let took = began.elapsed().as_secs_f32();
         println!("{} bytes in {took:.1} s by {}: {} Chinese characters", doc.len(), r.engine, r.text.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count());
         assert!(r.text.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count() > 100, "translated");
@@ -641,12 +741,47 @@ mod tests {
             }
         }
         let doc = "# Bank Heist\n\nThis mod adds a vault drill minigame.\n\n## Features\n- Press F near the vault `LoadMod()` to start\n- Works on game version 1.0.2.1\n\n```lua\nprint('not translated')\n```\n";
-        let r = translate(&client, doc, "zh").await.unwrap();
+        let r = translate(&client, doc, "zh", None).await.unwrap();
         println!("--- full translate by {} ---\n{}", r.engine, r.text);
         assert!(r.text.contains("```lua\nprint('not translated')\n```"));
         assert!(r.text.contains("`LoadMod()`"));
         assert!(r.text.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count() > 10);
-        let short = translate(&client, "Hold O and P to balance the gauges.", "zh").await.unwrap();
+        let short = translate(&client, "Hold O and P to balance the gauges.", "zh", None).await.unwrap();
         println!("--- short by {} ---\n{}", short.engine, short.text);
+    }
+
+    /// Lists how long every translator takes here. Run with: cargo test --lib probe_times_every_engine -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn probe_times_every_engine() {
+        let client = reqwest::Client::builder().build().unwrap();
+        let r = probe(&client).await;
+        for p in &r {
+            println!("{} {} ok={} {}ms", p.id, p.name, p.ok, p.ms);
+        }
+        assert!(r.iter().any(|p| p.ok), "no engine answered");
+    }
+
+    /// Prints what the translators make of market mod names. Run with cargo test --lib names_from_market -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn names_from_market_translate() {
+        let dir = tempfile::tempdir().unwrap();
+        let net = Net::new(dir.path().to_path_buf(), None).unwrap();
+        let names = [
+            "Toyota Supra MK4 (JZA80) 1.0 – Left-Hand Drive (Tailgater Replacement)",
+            "Malunggay Pandesal Cart [Add-On] v1.0 by Jesse Strife",
+            "Muscle Car Wheelies",
+            "Purple Wobbler Weapon",
+            "AirPods Max",
+        ];
+        let texts: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+        let out = or_translate_many(&net, &texts, "zh", None).await;
+        for (n, r) in names.iter().zip(out) {
+            match r {
+                Some(t) => println!("{n} => [{}] {}", t.engine, t.text),
+                None => println!("{n} => NOTHING"),
+            }
+        }
     }
 }

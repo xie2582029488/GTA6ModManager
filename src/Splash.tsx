@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { t } from "./i18n";
-import logo from "./logo.svg";
+import { Logo } from "./Logo";
 
 /** What Palm is waiting for right now. Each one is a real answer from its core. */
 export type Stage = "setup" | "mods" | "ready";
@@ -25,7 +25,7 @@ export function Splash({ stage }: { stage: Stage }) {
       <i className="sun" aria-hidden />
       <i className="haze" aria-hidden />
       <div className="splash-in">
-        <img src={logo} alt="" width={112} height={112} />
+        <Logo size={112} />
         <b>{t("Mod manager")}</b>
         <small>{t("Mods for GTA VI")}</small>
         <span className="steps-bar" aria-hidden>

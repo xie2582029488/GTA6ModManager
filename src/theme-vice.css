@@ -276,3 +276,33 @@ nav.rail > .rail-logo b {
 .mcp-clients li b { font-size: 14px; }
 .mcp-clients li .path { font-size: 11px; opacity: 0.65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 520px; }
 .mcp-guide { margin: 8px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; color: #c9bed6; font-size: 13px; line-height: 1.55; }
+
+/* Translation engine list in a mod page: name on the left, measured speed on the right. */
+.engine-now { color: var(--accent); font-weight: 700; margin: 0 4px; }
+.engine-list { list-style: none; margin: 12px 0 6px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+button.engine-opt { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; padding: 11px 14px; border-radius: 12px; background: rgb(255 255 255 / 4%); border: 1px solid rgb(255 255 255 / 8%); color: inherit; cursor: pointer; transition: background .15s, border-color .15s; }
+button.engine-opt:hover:not(:disabled) { background: rgb(255 255 255 / 8%); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+button.engine-opt:disabled { cursor: progress; opacity: .72; }
+button.engine-opt.on { border-color: color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent) 13%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent), 0 6px 22px color-mix(in srgb, var(--accent) 22%, transparent); }
+.engine-mark { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid rgb(255 255 255 / 26%); color: #fff; }
+button.engine-opt.on .engine-mark { border-color: transparent; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+.engine-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.engine-name b { font-size: 14px; }
+.engine-name small { font-size: 12px; opacity: .68; line-height: 1.4; }
+.engine-ms { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; padding: 4px 10px; border-radius: 999px; background: rgb(255 255 255 / 6%); color: #d9d2ee; white-space: nowrap; }
+.engine-ms.bad { color: #ff9aa8; background: rgb(255 92 108 / 12%); }
+
+/* One-click connect window: apps found on this PC, ticked to be written into their settings. */
+.mcp-pick { list-style: none; margin: 12px 0 6px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.mcp-pick li { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; background: rgb(255 255 255 / 4%); border: 1px solid rgb(255 255 255 / 8%); }
+.mcp-pick li.on { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.mcp-check { flex: none; width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; border: 1.5px solid rgb(255 255 255 / 28%); background: transparent; color: #fff; cursor: pointer; padding: 0; }
+button.mcp-check[aria-checked="true"] { border-color: transparent; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+.mcp-check.fixed { cursor: default; opacity: .85; border-color: transparent; background: rgb(255 255 255 / 8%); }
+.mcp-pick li.on .mcp-check.fixed { background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+.mcp-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mcp-what b { font-size: 14px; }
+.mcp-what small { font-size: 12px; opacity: .72; line-height: 1.4; }
+.mcp-what small.path { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-state { flex: none; font-size: 12px; padding: 3px 10px; border-radius: 999px; background: rgb(255 255 255 / 6%); color: #cfc6df; white-space: nowrap; }
+.mcp-state.on { background: color-mix(in srgb, var(--accent) 22%, transparent); color: #fff; }

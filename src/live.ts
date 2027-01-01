@@ -1,6 +1,6 @@
 // Live translation of author-written text and of check findings into Chinese, on the spot.
-// The core tries Bing, Caiyun, Youdao and MyMemory one after the next and keeps what it got on
-// disk; here the answer is kept for the session too. While it is on its way — and when every
+// The core tries Bing, Caiyun, Youdao, MyMemory and Google one after the next (or the engine picked
+// in the mod page) and keeps what it got on disk; here the answer is kept for the session too. While it is on its way — and when every
 // translator fails — the original text is what is shown, so nothing ever goes blank.
 import { useEffect, useState } from "react";
 import { api, type Translation } from "./api";
@@ -24,6 +24,13 @@ export function translatable(text: string | null | undefined): text is string {
 /** Live translation is for a Chinese interface; English and German readers get the text as written. */
 export const liveOn = () => language() === "zh";
 
+/** The translator picked in the mod page: "auto" (the quickest that answered) or an engine id. */
+let engine = "auto";
+export const setTranslateEngine = (id?: string | null) => {
+  engine = id && id !== "" ? id : "auto";
+};
+export const getTranslateEngine = () => engine;
+
 type Done = Translation | "failed";
 
 const single = new Map<string, Done>();
@@ -35,7 +42,7 @@ function ask(text: string): Promise<Done> {
   const going = inflight.get(text);
   if (going) return going;
   const p = api
-    .translateText(text)
+    .translateText(text, engine)
     .then((r): Done => {
       const out: Done = r && r.text && r.text.trim() ? r : "failed";
       single.set(text, out);
@@ -116,7 +123,7 @@ export function useLiveMany(texts: string[]): Record<string, string> {
     if (!missing.length) return;
     let here = true;
     api
-      .translateMany(missing)
+      .translateMany(missing, engine)
       .then((res) => {
         if (!Array.isArray(res)) return;
         missing.forEach((src, i) => {

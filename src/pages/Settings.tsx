@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Bug, Copy, ExternalLink, EyeOff, FolderOpen, Plus, ShieldAlert, Skull, UserCheck } from "lucide-react";
+import { Bug, Check, Copy, ExternalLink, EyeOff, FolderOpen, Plus, ShieldAlert, Skull, UserCheck } from "lucide-react";
 import { ago, api, day, versionText, pickFolder, pickLauncher, pickRunner, type Backup, type GitHub, type McpClient, type Settings } from "../api";
 import { Button, Head, Link, Modal, Restart, Switch, Tabs, useStore } from "../ui";
 import { MyReports } from "./Report";
@@ -77,18 +77,20 @@ function Agents({ save }: { save: (p: Partial<Settings>) => Promise<boolean> }) 
   const copy = (text: string) => void s.attempt(() => navigator.clipboard.writeText(text), t("Copied"));
   const [clients, setClients] = useState<McpClient[]>([]);
   const [mcpBusy, setMcpBusy] = useState("");
+  const [picking, setPicking] = useState(false);
+  const [chosen, setChosen] = useState<string[]>([]);
   const load = () => void api.mcpClients().then(setClients, () => {});
   useEffect(load, [s.tick, s.boot.settings.agentsOn]);
-  const connect = async (id: string) => {
-    setMcpBusy(id);
-    await s.attempt(async () => {
-      const c = await api.mcpConnect(id);
-      await s.reload();
-      s.toast(t("Connected. Restart {name} to use it.", { name: c.name }));
-    });
+  const found = clients.filter((c) => c.installed || c.exists || c.connected);
+  const missing = clients.filter((c) => !(c.installed || c.exists || c.connected));
+  const names = (list: McpClient[]) => list.map((c) => c.name).join("、");
+  const openPicker = () => {
+    const kept = s.boot.settings.mcpChosen;
+    setChosen(found.filter((c) => !c.manual && !c.connected && (kept ? kept.includes(c.id) : true)).map((c) => c.id));
+    setPicking(true);
     load();
-    setMcpBusy("");
   };
+  const toggle = (id: string) => setChosen((old) => (old.includes(id) ? old.filter((x) => x !== id) : [...old, id]));
   const disconnect = async (id: string) => {
     setMcpBusy(id);
     await s.attempt(async () => {
@@ -97,6 +99,25 @@ function Agents({ save }: { save: (p: Partial<Settings>) => Promise<boolean> }) 
     });
     load();
     setMcpBusy("");
+  };
+  const connectChosen = async () => {
+    if (!chosen.length) return;
+    setMcpBusy("batch");
+    let ok = 0;
+    let failed = 0;
+    for (const id of chosen) {
+      try {
+        await api.mcpConnect(id);
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    await save({ agentsOn: true, mcpChosen: chosen });
+    load();
+    setMcpBusy("");
+    s.toast(failed ? t("Connected {ok}, {failed} failed", { ok, failed }) : t("Connected {n} AI apps. Restart them to use the connection.", { n: ok }), failed > 0);
+    setPicking(false);
   };
   return (
     <section className="panel">
@@ -109,63 +130,106 @@ function Agents({ save }: { save: (p: Partial<Settings>) => Promise<boolean> }) 
       </Line>
       {s.boot.settings.agentsOn && (
         <>
-      <Line
-        name={t("AI agents may change mods")}
-        text={t("Lets a connected agent install, update, switch and uninstall mods, with the same checks and backups as your own clicks. It can never install past a conflict.")}
-      >
-        <Switch on={s.boot.settings.agentsMayChange} label={t("AI agents may change mods")} onChange={(v) => void save({ agentsMayChange: v })} />
-      </Line>
-      <Line name={t("Command")} text={<span className="path">{command}</span>}>
-        <Button icon={<Copy size={15} />} onClick={() => copy(command)}>
-          {t("Copy")}
-        </Button>
-      </Line>
-      <Line name={t("For an MCP client's settings")} text={t("Paste this where your assistant lists its MCP servers, often a file named like mcp.json.")}>
-        <Button icon={<Copy size={15} />} onClick={() => copy(config)}>
-          {t("Copy")}
-        </Button>
-      </Line>
-      <pre className="log snippet">{config}</pre>
-      <p className="soft">
-        {t("Scripts run the same tools with JSON output:")} <span className="path">GTA6ModManager.exe --json</span> {t("lists them,")} <span className="path">GTA6ModManager.exe --json status</span> {t("runs one.")}
-      </p>
-      <h3>{t("One-click connect")}</h3>
-      <p className="soft">{t("Writes the connection into the settings of the AI clients on this PC, and turns the switch above on. Clients not listed, such as Doubao, take the JSON above.")}</p>
-      <ul className="mcp-clients">
-        {clients.map((c) => (
-          <li key={c.id}>
-            <div>
-              <b>{c.name}</b>
-              <small className="path">{c.path}</small>
-            </div>
-            {c.connected ? (
-              <Button busy={mcpBusy === c.id} onClick={() => void disconnect(c.id)}>
-                {t("Disconnect")}
-              </Button>
-            ) : c.installed || c.exists ? (
-              <Button kind="main" busy={mcpBusy === c.id} onClick={() => void connect(c.id)}>
-                {t("Connect")}
-              </Button>
-            ) : (
-              <span className="soft">{t("Not installed")}</span>
-            )}
-          </li>
-        ))}
-      </ul>
-      <h3>{t("How to connect an AI assistant")}</h3>
-      <ol className="mcp-guide">
-        <li>{t("Turn on Let AI agents connect above; pressing Connect does that for you.")}</li>
-        <li>{t("Under One-click connect press Connect beside your AI client. For clients not listed, such as Doubao, copy the JSON above and paste it into the client's own MCP settings.")}</li>
-        <li>{t("Restart the AI client so that it reads its settings again.")}</li>
-        <li>{t("Ask it, for example: search the GTA6 mods for bank heist, or which mods do I have installed.")}</li>
-        <li>{t("To let it install, update, switch and uninstall mods, turn on AI agents may change mods as well.")}</li>
-      </ol>
+          <Line
+            name={t("AI agents may change mods")}
+            text={t("Lets a connected agent install, update, switch and uninstall mods, with the same checks and backups as your own clicks. It can never install past a conflict.")}
+          >
+            <Switch on={s.boot.settings.agentsMayChange} label={t("AI agents may change mods")} onChange={(v) => void save({ agentsMayChange: v })} />
+          </Line>
+          <Line name={t("Command")} text={<span className="path">{command}</span>}>
+            <Button icon={<Copy size={15} />} onClick={() => copy(command)}>
+              {t("Copy")}
+            </Button>
+          </Line>
+          <Line name={t("For an MCP client's settings")} text={t("Paste this where your assistant lists its MCP servers, often a file named like mcp.json.")}>
+            <Button icon={<Copy size={15} />} onClick={() => copy(config)}>
+              {t("Copy")}
+            </Button>
+          </Line>
+          <pre className="log snippet">{config}</pre>
+          <p className="soft">
+            {t("Scripts run the same tools with JSON output:")} <span className="path">GTA6ModManager.exe --json</span> {t("lists them,")} <span className="path">GTA6ModManager.exe --json status</span> {t("runs one.")}
+          </p>
+          <h3>{t("One-click connect")}</h3>
+          <p className="soft">{t("Finds the AI apps on this PC. Press the button, tick what to connect and the manager writes itself into their settings.")}</p>
+          <div className="row">
+            <Button kind="main" onClick={openPicker}>
+              {t("One-click connect…")}
+            </Button>
+            <span className="soft">{t("Found on this PC: {names}", { names: found.length ? names(found) : t("none yet") })}</span>
+          </div>
+          <h3>{t("How to connect an AI assistant")}</h3>
+          <ol className="mcp-guide">
+            <li>{t("Turn on Let AI agents connect above; connecting turns it on for you.")}</li>
+            <li>{t("Press One-click connect: the window lists the AI apps found on this PC. Tick the ones to connect and press Connect selected; your choice is saved. Apps that take only a pasted JSON, such as Doubao, show a Copy JSON button right there.")}</li>
+            <li>{t("Restart the AI client so that it reads its settings again.")}</li>
+            <li>{t("Ask it, for example: search the GTA6 mods for bank heist, or which mods do I have installed.")}</li>
+            <li>{t("To let it install, update, switch and uninstall mods, turn on AI agents may change mods as well.")}</li>
+          </ol>
         </>
+      )}
+      {picking && (
+        <Modal
+          title={t("One-click connect")}
+          onClose={() => setPicking(false)}
+          wide
+          glass
+          foot={
+            <>
+              <Button onClick={() => setPicking(false)}>{t("Cancel")}</Button>
+              <Button kind="main" busy={mcpBusy === "batch"} disabled={!chosen.length} onClick={() => void connectChosen()}>
+                {t("Connect selected")}
+              </Button>
+            </>
+          }
+        >
+          <p className="soft">{t("These AI apps were found on this PC. Tick the ones to connect: the manager writes itself into their settings. Your choice is saved for next time.")}</p>
+          {found.length ? (
+            <ul className="mcp-pick">
+              {found.map((c) => (
+                <li key={c.id} className={c.connected ? "on" : undefined}>
+                  {c.manual || c.connected ? (
+                    <span className="mcp-check fixed" aria-hidden>
+                      {c.connected && <Check size={13} />}
+                    </span>
+                  ) : (
+                    <button type="button" role="checkbox" aria-checked={chosen.includes(c.id)} aria-label={c.name} className="mcp-check" onClick={() => toggle(c.id)}>
+                      {chosen.includes(c.id) && <Check size={13} />}
+                    </button>
+                  )}
+                  <div className="mcp-what">
+                    <b>{c.name}</b>
+                    <small className={c.manual ? "" : "path"}>{c.manual ? t("Found on this PC. This app takes the JSON above: copy it into its own MCP settings.") : c.path}</small>
+                  </div>
+                  {c.connected ? (
+                    <div className="row">
+                      <span className="mcp-state on">{t("Connected")}</span>
+                      <Button busy={mcpBusy === c.id} onClick={() => void disconnect(c.id)}>
+                        {t("Disconnect")}
+                      </Button>
+                    </div>
+                  ) : c.manual ? (
+                    <Button icon={<Copy size={14} />} onClick={() => copy(config)}>
+                      {t("Copy JSON")}
+                    </Button>
+                  ) : (
+                    <span className="mcp-state">{t("Not connected")}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="soft">{t("No AI app was found on this PC yet. Install one or paste the JSON above into its own MCP settings.")}</p>
+          )}
+          {missing.length > 0 && <p className="soft">{t("Not found on this PC: {names}", { names: names(missing) })}</p>}
+        </Modal>
       )}
     </section>
   );
 }
-
+/** Our own repository (author 孤独的狼), shown on the About page. */
+const OUR_REPO = "https://github.com/xie2582029488/GTA6ModManager";
+const PALM_REPO = "https://github.com/signup098ezxs/Palm";
 const TOKEN_PAGE = "https://github.com/settings/personal-access-tokens/new";
 
 /** Optional: signed in, GitHub answers 5,000 requests an hour instead of 60. */
@@ -660,13 +724,16 @@ export function SettingsPage() {
             </Button>
             <Switch on={set.autoUpdate} label={t("Update Palm automatically")} onChange={(v) => void save({ autoUpdate: v })} />
           </Line>
-          {s.boot.repo && (
-            <Line name={t("Source code")} text={<span className="path">{s.boot.repo}</span>}>
-              <Button icon={<ExternalLink size={15} />} onClick={() => void s.attempt(() => api.openUrl(s.boot.repo))}>
-                {t("Source code")}
-              </Button>
-            </Line>
-          )}
+          <Line name={t("Source code")} text={<span className="path">{OUR_REPO}</span>}>
+            <Button icon={<ExternalLink size={15} />} onClick={() => void s.attempt(() => api.openUrl(OUR_REPO))}>
+              {t("Source code")}
+            </Button>
+          </Line>
+          <Line name={t("Original project source")} text={<span className="path">{PALM_REPO}</span>}>
+            <Button icon={<ExternalLink size={15} />} onClick={() => void s.attempt(() => api.openUrl(PALM_REPO))}>
+              {t("Original project source")}
+            </Button>
+          </Line>
           <Line name={t("Report a problem")} text={t("Palm adds its log and your setup. You see all of it first, and nothing is sent without your yes.")}>
             <Button kind="main" icon={<Bug size={15} />} onClick={() => s.report()}>
               {t("Report a problem")}

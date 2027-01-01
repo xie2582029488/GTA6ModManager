@@ -94,6 +94,8 @@ export type Settings = {
   autoStart?: boolean;
   tray?: boolean;
   downloadLimitKbps?: number;
+  /** Live translator: "auto" picks the quickest that answers, or an engine id. */
+  translateEngine?: string;
   backupDays: number;
   deleteAfterInstall: boolean;
   autoUpdate: boolean;
@@ -117,6 +119,8 @@ export type Settings = {
   agentsOn: boolean;
   /** Connected agents may change mods too. */
   agentsMayChange: boolean;
+  /** AI clients ticked in the one-click connect window, so they come up ticked next time. */
+  mcpChosen?: string[];
   /** VISE and ViceHook update only on their own button. */
   loadersByHand: boolean;
   /** Get a missing VISE or ViceHook with the mod that needs it, without asking. */
@@ -248,7 +252,9 @@ export type Release = { tag: string; notes: string; at: string | null; prereleas
 /** Text translated on the spot by one of the live translators; `engine` names which one answered. */
 export type Translation = { text: string; engine: string };
 /** An AI client whose MCP settings this program can write into with one click. */
-export type McpClient = { id: string; name: string; path: string; installed: boolean; exists: boolean; connected: boolean };
+export type McpClient = { id: string; name: string; path: string; installed: boolean; exists: boolean; connected: boolean; /** Found on the PC but connected by pasting the JSON by hand, like Doubao. */ manual?: boolean };
+/** How fast one live translator answered the probe, for the engine list. */
+export type Probe = { id: string; name: string; ms: number; ok: boolean };
 export type Item = {
   id: string;
   info: ModInfo;
@@ -499,9 +505,11 @@ export const api = {
   releases: (uid: string, fresh = false) => invoke<Release[]>("releases", { uid, fresh }),
   readme: (uid: string) => invoke<string>("readme", { uid }),
   /** Live translation of a mod's description, release notes or check lines into Chinese. */
-  translateText: (content: string) => invoke<Translation>("translate_text", { content }),
+  translateText: (content: string, engine?: string) => invoke<Translation>("translate_text", { content, engine: engine ?? null }),
   /** Many short texts at once; null for one no translator would take. */
-  translateMany: (texts: string[]) => invoke<(Translation | null)[]>("translate_many", { texts }),
+  translateMany: (texts: string[], engine?: string) => invoke<(Translation | null)[]>("translate_many", { texts, engine: engine ?? null }),
+  /** Asks every live translator how fast it answers here; auto mode is ranked by the same times. */
+  translateProbe: () => invoke<Probe[]>("translate_probe"),
   pictures: (uid: string) => invoke<string[]>("pictures", { uid }),
   precheck: (uid: string) => invoke<Report>("precheck", { uid }),
   addLink: (link: string) => invoke<Listed>("add_link", { link }),

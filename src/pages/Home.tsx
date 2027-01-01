@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ArrowRight, Compass, Clock, Download, ExternalLink, FolderOpen, Gamepad2, Hourglass, Layers, Play, RefreshCw } from "lucide-react";
 import { ago, api, isProgram, lasted, VICEHOOK, VISE, type Changed, type Crash, type Played, type Settings, type Spot } from "../api";
 import { Button, gameMoved, playLabel, Restart, SourceMark, Switch, useStore } from "../ui";
-import logo from "../logo.svg";
+import { Logo } from "../Logo";
 import { useHunt } from "./Hunt";
 import { byMod, Sets } from "./Installed";
 import { GoneNote } from "./Gone";
@@ -281,7 +281,7 @@ export function Home() {
         </div>
         <div className="hero-text">
           <span className="eyebrow">
-            <img src={logo} alt="" width={20} height={20} />
+            <Logo size={20} />
             {runner ? t("Managing {name}", { name: runner.name }) : "Palm Mod Manager"}
           </span>
           <h1>{s.boot.userName ? t("Welcome, {name}", { name: s.boot.userName }) : t("Welcome")}</h1>

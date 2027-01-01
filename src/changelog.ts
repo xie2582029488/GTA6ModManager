@@ -4,6 +4,22 @@ export type Change = { version: string; date: string; notes: string };
 /** Newest first. `version` matches the build's version so the running version is shown first. */
 export const CHANGELOG: Change[] = [
   {
+    version: "0.4.0",
+    date: "2027-01-02",
+    notes: `**翻译更聪明 · 全新标志 · 0.4.0**
+
+### 翻译
+- 模组简介里原来的「用谷歌翻译」按钮改成 **切换翻译引擎**：可选「自动（最快）」或 Bing / Bing 全球 / 彩云小译 / 有道 / MyMemory / Google 共 6 个引擎。
+- 弹窗里会同时测速每个引擎并显示响应秒数；「自动」会持续记录每个引擎每次的耗时，始终按最快能应答的引擎来翻（没应答的自动排到最后）。
+- 模组市场里未收录静态译文的模组（ViceMods、vreone 等其他来源）现在也会自动实时翻译名称与简介，结果缓存在本地，译文一到列表即时刷新。
+
+### 外观
+- 全新自有标志「G6」玻璃徽标：标题栏、侧栏、启动画面、欢迎卡、设置向导、关于与更新界面全部换新，并跟随设置里选中的配色实时变色；应用图标同步更新。
+
+### AI 与关于
+- 「AI 智能体 → 一键连接」改为按钮弹窗：自动识别本机 AI 软件（Claude Desktop、Cline、VS Code、Cursor、Windsurf、豆包、Cherry Studio、Chatbox、Claude Code 等），勾选后批量连接并记住你的选择；只支持粘贴 JSON 的软件直接在窗口里提供「复制 JSON」。
+- 关于页「源代码」指向本仓库，并新增「原项目源代码」链接（Palm）。`,
+  },  {
     version: "0.3.0",
     date: "2027-01-02",
     notes: `**体验与稳定 · 0.3.0**

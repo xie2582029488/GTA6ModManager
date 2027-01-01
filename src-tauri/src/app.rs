@@ -145,6 +145,8 @@ pub struct Settings {
     pub tray: bool,
     /// Most bytes per second downloads may take, in KB/s. 0: no limit.
     pub download_limit_kbps: u32,
+    /// Which machine translator live translation uses: `auto` (the quickest that answered) or an engine id.
+    pub translate_engine: String,
 }
 
 /// A source the user added in the settings: a name and the address of a JSON mod list.
@@ -259,6 +261,7 @@ impl Default for Settings {
             auto_start: false,
             tray: true,
             download_limit_kbps: 0,
+            translate_engine: "auto".into(),
         }
     }
 }
@@ -1351,20 +1354,27 @@ fn precheck(s: Tauri<App>, uid: String) -> Res<Report> {
 /// What a mod's description, release notes or check results say, in Chinese, from the live
 /// translators (Bing, Caiyun, Youdao, MyMemory in turn). Kept so the same text is asked once.
 #[tauri::command]
-async fn translate_text(s: Tauri<'_, App>, content: String) -> Res<crate::translate::Translation> {
+async fn translate_text(s: Tauri<'_, App>, content: String, engine: Option<String>) -> Res<crate::translate::Translation> {
     if content.chars().count() > 60_000 {
         return Err("The text is too long to translate.".into());
     }
-    crate::translate::or_translate(&s.net, &content, "zh").await.map_err(text)
+    crate::translate::or_translate(&s.net, &content, "zh", engine.as_deref()).await.map_err(text)
+}
+
+/// How fast every machine translator answers on this computer, for the engine list in the interface.
+/// The times are remembered, so auto mode ranks the engines by them.
+#[tauri::command]
+async fn translate_probe(app: AppHandle) -> Res<Vec<crate::translate::Probe>> {
+    Ok(crate::translate::probe(&app.state::<App>().net.client).await)
 }
 
 /// Many short texts (the lines of a check report) in one go; `null` for one nobody would translate.
 #[tauri::command]
-async fn translate_many(s: Tauri<'_, App>, texts: Vec<String>) -> Res<Vec<Option<crate::translate::Translation>>> {
+async fn translate_many(s: Tauri<'_, App>, texts: Vec<String>, engine: Option<String>) -> Res<Vec<Option<crate::translate::Translation>>> {
     if texts.len() > 64 {
         return Err("Too many texts at once.".into());
     }
-    Ok(crate::translate::or_translate_many(&s.net, &texts, "zh").await)
+    Ok(crate::translate::or_translate_many(&s.net, &texts, "zh", engine.as_deref()).await)
 }
 
 /// The AI clients on this PC and whether this program is already written into their settings.
@@ -4885,7 +4895,7 @@ pub fn run() {
     }
     app.setup(|app| Ok(setup(app.handle())?))
         .invoke_handler(tauri::generate_handler![
-            boot, dismiss_notice, save_settings, allow_program, find_folders, catalogue, catalogue_kept, verify_listings, releases, readme, pictures, precheck, translate_text, translate_many, mcp_clients, mcp_connect, mcp_disconnect, add_link, remove_link,
+            boot, dismiss_notice, save_settings, allow_program, find_folders, catalogue, catalogue_kept, verify_listings, releases, readme, pictures, precheck, translate_text, translate_many, translate_probe, mcp_clients, mcp_connect, mcp_disconnect, add_link, remove_link,
             download, site_open, site_close, site_say, site_pick, list_downloads, download_action, prepare, choose, discard, install, installed, still_works, uninstall_preview,
             uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, keys_switch, keys_in_game, keyboard, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
             purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, defender_update, open_protection_history, restart_app, reveal,
