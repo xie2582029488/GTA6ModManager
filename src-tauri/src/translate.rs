@@ -10,12 +10,13 @@ use std::{
     collections::HashMap,
     sync::{
         LazyLock, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use futures_util::{StreamExt, TryStreamExt};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,6 +28,9 @@ use crate::net::{Net, unix};
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 /// How many characters one piece sent to a translator may hold.
 const PIECE: usize = 1200;
+/// How many pieces go to the translators at the same time. A long readme is mostly short paragraphs,
+/// each its own piece: sending several side by side is what makes it quick.
+const BOTH: usize = 8;
 /// The translators, in the order they are tried.
 const ENGINES: usize = 4;
 const NAMES: [&str; ENGINES] = ["Bing", "Caiyun", "Youdao", "MyMemory"];
@@ -91,28 +95,26 @@ pub async fn or_translate(net: &Net, text: &str, to: &str) -> Result<Translation
     Ok(out)
 }
 
-/// Short texts, one by one; `None` for one every translator refused.
+/// Short texts, several at a time, in the order given; `None` for one every translator refused.
 pub async fn or_translate_many(net: &Net, texts: &[String], to: &str) -> Vec<Option<Translation>> {
-    let mut out = Vec::with_capacity(texts.len());
-    for t in texts.iter().take(64) {
+    let texts: Vec<String> = texts.iter().take(64).cloned().collect();
+    let jobs = texts.into_iter().map(|t| async move {
         if t.trim().is_empty() {
-            out.push(None);
-            continue;
+            return None;
         }
-        let k = key(to, t);
+        let k = key(to, &t);
         if let Some(done) = hit(net, &k) {
-            out.push(Some(done));
-            continue;
+            return Some(done);
         }
-        match translate(&net.client, t, to).await {
+        match translate(&net.client, &t, to).await {
             Ok(res) => {
                 remember(net, &k, &res);
-                out.push(Some(res));
+                Some(res)
             }
-            Err(_) => out.push(None),
+            Err(_) => None,
         }
-    }
-    out
+    });
+    futures_util::stream::iter(jobs).buffered(BOTH).collect().await
 }
 
 /// One piece of the text: kept as written, or translated with its hidden tokens put back.
@@ -466,52 +468,56 @@ async fn run(engine: usize, client: &reqwest::Client, text: &str, to: &str) -> R
     }
 }
 
-/// Markdown or plain text in, the same shape in Chinese: one translator is kept to as long as it
-/// answers, and the next one takes over when it does not. `engine` names the ones that helped.
+/// Markdown or plain text in, the same shape in Chinese: a few pieces are sent side by side, each
+/// keeping to the translator that answered last until it stops answering, and the next one takes
+/// over when it does. `engine` names the ones that helped.
 pub async fn translate(client: &reqwest::Client, text: &str, to: &str) -> Result<Translation> {
     ensure!(to == "zh", "Only Chinese is translated right now");
     if text.trim().is_empty() {
         return Ok(Translation { text: text.to_string(), engine: String::new() });
     }
-    let mut out = String::with_capacity(text.len() + 64);
-    let mut used: Vec<&'static str> = vec![];
-    let mut sticky = 0usize;
-    let mut last: Option<anyhow::Error> = None;
-    let mut any = false;
-    for seg in segments(text, PIECE) {
-        match seg {
-            Seg::Keep(s) => out.push_str(&s),
-            Seg::Tr { raw, hidden } => {
-                any = true;
-                let mut done = false;
-                for step in 0..ENGINES {
-                    let i = (sticky + step) % ENGINES;
-                    match run(i, client, &raw, to).await {
-                        Ok(t) if !t.trim().is_empty() => {
-                            if !used.contains(&NAMES[i]) {
-                                used.push(NAMES[i]);
+    let segs = segments(text, PIECE);
+    if !segs.iter().any(|s| matches!(s, Seg::Tr { .. })) {
+        return Ok(Translation { text: text.to_string(), engine: String::new() });
+    }
+    let used: Mutex<Vec<&'static str>> = Mutex::new(vec![]);
+    let jobs = segs.into_iter().map(|seg| {
+        let used = &used;
+        async move {
+            match seg {
+                Seg::Keep(s) => Ok(s),
+                Seg::Tr { raw, hidden } => {
+                    // Where the last piece that got through went: tried first for this one.
+                    let start = PREFERRED.load(Ordering::Relaxed) % ENGINES;
+                    let mut last: Option<anyhow::Error> = None;
+                    for step in 0..ENGINES {
+                        let i = (start + step) % ENGINES;
+                        match run(i, client, &raw, to).await {
+                            Ok(t) if !t.trim().is_empty() => {
+                                PREFERRED.store(i, Ordering::Relaxed);
+                                let mut u = used.lock().unwrap();
+                                if !u.contains(&NAMES[i]) {
+                                    u.push(NAMES[i]);
+                                }
+                                return Ok(restore(&t, &hidden));
                             }
-                            out.push_str(&restore(&t, &hidden));
-                            sticky = i;
-                            done = true;
-                            break;
+                            Ok(_) => {}
+                            Err(e) => last = Some(e),
                         }
-                        Ok(_) => {}
-                        Err(e) => last = Some(e),
                     }
-                }
-                if !done {
                     let why = last.map(|e| format!("{e:#}")).unwrap_or_else(|| "no translator answered".into());
-                    bail!("{why}");
+                    bail!("{why}")
                 }
             }
         }
-    }
-    if !any {
-        return Ok(Translation { text: text.to_string(), engine: String::new() });
-    }
-    Ok(Translation { text: out, engine: used.join(" + ") })
+    });
+    let done: Vec<String> = futures_util::stream::iter(jobs).buffered(BOTH).try_collect().await?;
+    let used = used.into_inner().unwrap();
+    Ok(Translation { text: done.concat(), engine: used.join(" + ") })
 }
+
+/// The translator that last answered, tried first for the next piece. 0 is Bing.
+static PREFERRED: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(test)]
 mod tests {
@@ -587,6 +593,40 @@ mod tests {
         // A translator that drops the token loses the code span, but nothing panics and nothing is left half-swapped.
         assert_eq!(restore("缺失", &hidden), "缺失");
         assert!(raw.contains("xqzk0vq"));
+    }
+
+    #[tokio::test]
+    #[ignore = "asks the real translators on the internet"]
+    async fn one_big_piece_takes_seconds() {
+        let client = reqwest::Client::builder().user_agent(UA).build().unwrap();
+        let para = "Hold F near the vault to start the drill. Press O and P to balance the gauges. When the drill overheats, release the trigger and wait for the pressure to drop.\n";
+        for n in [1usize, 6, 12] {
+            let text: String = para.repeat(n);
+            let began = std::time::Instant::now();
+            let r = bing(&client, &text, "zh").await;
+            println!("{n} lines ({} chars) one Bing call: {:?} in {:.1} s", text.chars().count(), r.as_ref().map(|t| t.chars().count()), began.elapsed().as_secs_f32());
+        }
+        // Three at once, as translate() sends them.
+        let began = std::time::Instant::now();
+        let a = para.repeat(6);
+        let b = para.repeat(7);
+        let c = para.repeat(8);
+        let (ra, rb, rc) = tokio::join!(bing(&client, &a, "zh"), bing(&client, &b, "zh"), bing(&client, &c, "zh"));
+        println!("three at once: {:?} {:?} {:?} in {:.1} s", ra.as_ref().map(|t| t.len()), rb.as_ref().map(|t| t.len()), rc.as_ref().map(|t| t.len()), began.elapsed().as_secs_f32());
+    }
+
+    #[tokio::test]
+    #[ignore = "asks the real translators on the internet"]
+    async fn a_long_page_comes_back_in_a_few_seconds() {
+        let client = reqwest::Client::builder().user_agent(UA).build().unwrap();
+        let para = "Hold F near the vault to start the drill. Press O and P to balance the gauges. When the drill overheats, release the trigger and wait for the pressure to drop.\n\n";
+        // About 7.5 KB: like a long README, cut into three pieces that go out side by side.
+        let doc = format!("# Bank Heist\n\n{}", para.repeat(35));
+        let began = std::time::Instant::now();
+        let r = translate(&client, &doc, "zh").await.unwrap();
+        let took = began.elapsed().as_secs_f32();
+        println!("{} bytes in {took:.1} s by {}: {} Chinese characters", doc.len(), r.engine, r.text.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count());
+        assert!(r.text.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count() > 100, "translated");
     }
 
     #[tokio::test]

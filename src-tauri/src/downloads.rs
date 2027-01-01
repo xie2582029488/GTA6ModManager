@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -63,6 +63,13 @@ const PAUSES: [u64; 2] = if cfg!(test) { [0, 0] } else { [2, 6] };
 const SLOW: &str = ", and Palm tried several times. Your connection to this site is slow or blocked. Retry later, or download the file in your browser and drop it on Palm's window.";
 /// Bytes that must arrive for a try to count as getting on.
 const PROGRESS: u64 = if cfg!(test) { 1 } else { 1 << 20 };
+/// Files from this size on are fetched over several connections at once when the host takes range requests.
+/// Smaller files fit through one connection in a moment, and their handshake is what takes the time.
+const PARALLEL_FROM: u64 = 4 << 20;
+/// How many connections at once, at most.
+const PARALLEL_PARTS: u64 = 4;
+/// The smallest share worth a connection of its own.
+const PART_LEAST: u64 = 1 << 20;
 
 pub type Notify = Box<dyn Fn(&[Item]) + Send + Sync>;
 
@@ -255,6 +262,9 @@ impl Downloads {
     fn forget(&self, id: &str) {
         if let Ok(i) = self.get(id) {
             let _ = std::fs::remove_file(part(&i.path));
+            for n in 0..PARALLEL_PARTS {
+                let _ = std::fs::remove_file(part_part(&i.path, n));
+            }
         }
         self.items.lock().unwrap().retain(|i| i.id != id);
         self.edit(id, true, |_| {});
@@ -321,53 +331,70 @@ impl Downloads {
         let total = resp.content_length().map_or(item.size, |n| n + have);
         // Weak tags cannot be used to resume.
         let etag = resp.headers().get("etag").and_then(|v| v.to_str().ok()).filter(|t| !t.starts_with("W/")).map(str::to_owned);
+        // Hosts that take range requests: a big file comes over several connections at once, because one
+        // connection to a far away server is often held to a small part of the line.
+        let rangeable = resp.headers().get("accept-ranges").and_then(|v| v.to_str().ok()).is_some_and(|v| v.eq_ignore_ascii_case("bytes"));
         self.edit(id, true, |i| {
             i.size = total;
             i.received = have;
             if !resuming {
-                i.etag = etag;
+                i.etag = etag.clone();
             }
         });
-        let mut file = tokio::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .append(resuming)
-            .truncate(!resuming)
-            .open(&tmp)
-            .await
-            .map_err(|e| if e.raw_os_error() == Some(5) { anyhow::anyhow!(fsx::HELD) } else { anyhow::Error::new(e).context(format!("Cannot write to {}", tmp.display())) })?;
-        let mut stream = resp.bytes_stream();
-        let (mut tick, mut mark) = (Instant::now(), have);
-        loop {
-            let next = tokio::select! {
-                n = stream.next() => n,
-                () = stopped(signal) => {
-                    file.flush().await?;
-                    return Ok(End::Stopped(signal.load(Ordering::SeqCst)));
+        let mut fetched = false;
+        if !resuming && have == 0 && rangeable && total >= PARALLEL_FROM {
+            match self.parts(id, &item, signal, &host, total, etag.as_deref()).await? {
+                Parts::Done => {
+                    have = total;
+                    fetched = true;
                 }
-            };
-            let Some(chunk) = next else { break };
-            let chunk = match chunk {
-                Ok(c) => c,
-                Err(e) => {
-                    file.flush().await?; // keep it for a resume
-                    bail!(Lost(friendly(&host, &e).to_string()));
-                }
-            };
-            file.write_all(&chunk).await.context("Cannot write the download. Is the disk full?")?;
-            have += chunk.len() as u64;
-            let dt = tick.elapsed();
-            if dt >= Duration::from_millis(300) {
-                let speed = ((have - mark) as f64 / dt.as_secs_f64()) as u64;
-                (tick, mark) = (Instant::now(), have);
-                self.edit(id, false, |i| {
-                    i.received = have;
-                    i.speed = speed;
-                });
+                Parts::Stopped(what) => return Ok(End::Stopped(what)),
+                // The host promised ranges and did not keep to them: one connection does the rest.
+                Parts::Single => {}
             }
         }
-        file.sync_all().await?;
-        drop(file);
+        if !fetched {
+            let mut file = tokio::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .append(resuming)
+                .truncate(!resuming)
+                .open(&tmp)
+                .await
+                .map_err(|e| if e.raw_os_error() == Some(5) { anyhow::anyhow!(fsx::HELD) } else { anyhow::Error::new(e).context(format!("Cannot write to {}", tmp.display())) })?;
+            let mut stream = resp.bytes_stream();
+            let (mut tick, mut mark) = (Instant::now(), have);
+            loop {
+                let next = tokio::select! {
+                    n = stream.next() => n,
+                    () = stopped(signal) => {
+                        file.flush().await?;
+                        return Ok(End::Stopped(signal.load(Ordering::SeqCst)));
+                    }
+                };
+                let Some(chunk) = next else { break };
+                let chunk = match chunk {
+                    Ok(c) => c,
+                    Err(e) => {
+                        file.flush().await?; // keep it for a resume
+                        bail!(Lost(friendly(&host, &e).to_string()));
+                    }
+                };
+                file.write_all(&chunk).await.context("Cannot write the download. Is the disk full?")?;
+                have += chunk.len() as u64;
+                let dt = tick.elapsed();
+                if dt >= Duration::from_millis(300) {
+                    let speed = ((have - mark) as f64 / dt.as_secs_f64()) as u64;
+                    (tick, mark) = (Instant::now(), have);
+                    self.edit(id, false, |i| {
+                        i.received = have;
+                        i.speed = speed;
+                    });
+                }
+            }
+            file.sync_all().await?;
+            drop(file);
+        }
         if total > 0 && have != total {
             bail!(Lost(format!("The download ended early ({have} of {total} bytes). Retry to continue.")));
         }
@@ -387,8 +414,192 @@ impl Downloads {
         });
         Ok(End::Done)
     }
+
+    /// Fetch a big file over up to `PARALLEL_PARTS` connections at once, each asking for its own range of
+    /// bytes. Parts already on disk are resumed from where they stopped, so a lost connection costs little.
+    ///
+    /// `Parts::Single` is the answer when the host ignores the ranges: nothing is kept then, and the
+    /// caller fetches the file over one connection as before.
+    async fn parts(&self, id: &str, item: &Item, signal: &AtomicU8, host: &str, total: u64, etag: Option<&str>) -> Result<Parts> {
+        let n = (total / PART_LEAST).clamp(1, PARALLEL_PARTS);
+        let each = total.div_ceil(n);
+        let mut slices: Vec<Slice> = Vec::new();
+        for i in 0..n {
+            let from = i * each;
+            let to = ((i + 1) * each).min(total) - 1;
+            let want = to - from + 1;
+            let file = part_part(&item.path, i);
+            let mut have = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+            if have > want {
+                let _ = std::fs::remove_file(&file);
+                have = 0;
+            }
+            slices.push(Slice { file, from, to, want, have });
+        }
+        self.say(item, &format!("{n} connections at once, {} MB each", each.div_ceil(1 << 20)));
+        let got = AtomicU64::new(slices.iter().map(|s| s.have).sum());
+        let mark = std::sync::Mutex::new((Instant::now(), got.load(Ordering::SeqCst)));
+        let (got, mark) = (&got, &mark);
+        // Each part keeps its own count; `got` says where the whole file is.
+        let work: Vec<_> = slices.iter().map(|s| (s.file.clone(), s.from, s.to, s.want, s.have)).collect();
+        let jobs = work.into_iter().map(|(file, from, to, want, have)| async move {
+            self.one_part(id, item, signal, host, etag, &file, Slice { file: PathBuf::new(), from, to, want, have }, got, mark).await
+        });
+        let results: Vec<Result<(), PartErr>> = futures_util::stream::iter(jobs).buffered(n as usize).collect().await;
+        let mut lost: Option<String> = None;
+        for r in results {
+            match r {
+                Ok(()) => {}
+                Err(PartErr::Stopped(what)) => return Ok(Parts::Stopped(what)),
+                Err(PartErr::Single) => {
+                    for s in &slices {
+                        let _ = std::fs::remove_file(&s.file);
+                    }
+                    return Ok(Parts::Single);
+                }
+                Err(PartErr::Lost(why)) => lost = Some(why),
+            }
+        }
+        if let Some(why) = lost {
+            bail!(Lost(why));
+        }
+        // Put the parts together in order, then the caller checks the checksum and renames as usual.
+        let tmp = part(&item.path);
+        let joined = async {
+            let mut out = tokio::fs::File::create(&tmp).await?;
+            for s in &slices {
+                let mut f = tokio::fs::File::open(&s.file).await?;
+                tokio::io::copy(&mut f, &mut out).await?;
+            }
+            out.flush().await?;
+            out.sync_all().await?;
+            Ok::<(), std::io::Error>(())
+        };
+        joined.await.with_context(|| format!("Cannot write to {}", tmp.display()))?;
+        for s in &slices {
+            let _ = std::fs::remove_file(&s.file);
+        }
+        self.edit(id, true, |i| {
+            i.received = total;
+            i.size = total;
+            i.speed = 0;
+        });
+        Ok(Parts::Done)
+    }
+
+    /// One range of a file, asked for again from where it stopped when the connection is lost.
+    #[allow(clippy::too_many_arguments)]
+    async fn one_part(&self, id: &str, item: &Item, signal: &AtomicU8, host: &str, etag: Option<&str>, file: &Path, mut s: Slice, got: &AtomicU64, mark: &std::sync::Mutex<(Instant, u64)>) -> Result<(), PartErr> {
+        let mut tries = 0u32;
+        loop {
+            if signal.load(Ordering::SeqCst) != RUN {
+                return Err(PartErr::Stopped(signal.load(Ordering::SeqCst)));
+            }
+            let mut req = self.net.client.get(&item.url).header("Range", format!("bytes={}-{}", s.from + s.have, s.to));
+            if let Some(tag) = etag {
+                req = req.header("If-Range", tag);
+            }
+            let step = async {
+                let resp = req.send().await.map_err(|e| PartErr::Lost(friendly(host, &e).to_string()))?;
+                match resp.status().as_u16() {
+                    // The host promised ranges and now sends the whole file: one connection takes over.
+                    200 => return Err(PartErr::Single),
+                    206 => {}
+                    other => return Err(PartErr::Lost(format!("{host} answered with error {other}"))),
+                }
+                let mut f = tokio::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(file)
+                    .await
+                    .map_err(|e| PartErr::Lost(format!("Cannot write to {}: {e}", file.display())))?;
+                let mut stream = resp.bytes_stream();
+                while s.have < s.want {
+                    let next = tokio::select! {
+                        n = stream.next() => n,
+                        () = stopped(signal) => {
+                            let _ = f.flush().await;
+                            return Err(PartErr::Stopped(signal.load(Ordering::SeqCst)));
+                        }
+                    };
+                    let Some(chunk) = next else { break };
+                    let chunk = chunk.map_err(|e| PartErr::Lost(friendly(host, &e).to_string()))?;
+                    let take = (s.want - s.have).min(chunk.len() as u64) as usize;
+                    f.write_all(&chunk[..take]).await.map_err(|e| PartErr::Lost(format!("Cannot write the download. Is the disk full? {e}")))?;
+                    s.have += take as u64;
+                    let now = got.fetch_add(take as u64, Ordering::SeqCst) + take as u64;
+                    let mut m = mark.lock().unwrap();
+                    let dt = m.0.elapsed();
+                    if dt >= Duration::from_millis(400) {
+                        let speed = ((now.saturating_sub(m.1)) as f64 / dt.as_secs_f64()) as u64;
+                        *m = (Instant::now(), now);
+                        drop(m);
+                        self.edit(id, false, |i| {
+                            i.received = now;
+                            i.speed = speed;
+                        });
+                    }
+                }
+                let _ = f.flush().await;
+                if s.have < s.want {
+                    return Err(PartErr::Lost(format!("The download ended early ({have} of {want} bytes). Retry to continue.", have = s.have, want = s.want)));
+                }
+                Ok(())
+            };
+            match step.await {
+                Ok(()) => return Ok(()),
+                Err(PartErr::Lost(why)) => {
+                    // A part that keeps losing its connection is given up after a few tries; the whole file is
+                    // tried again by the caller, and what arrived stays on disk for the next round.
+                    tries += 1;
+                    if tries >= 4 {
+                        return Err(PartErr::Lost(why));
+                    }
+                    let pause = *PAUSES.get(tries as usize - 1).unwrap_or(&PAUSES[PAUSES.len() - 1]);
+                    tokio::select! {
+                        () = tokio::time::sleep(Duration::from_secs(pause)) => {}
+                        () = stopped(signal) => return Err(PartErr::Stopped(signal.load(Ordering::SeqCst))),
+                    }
+                }
+                Err(other) => return Err(other),
+            }
+        }
+    }
 }
 
+/// One connection's share of a file fetched in parts.
+struct Slice {
+    file: PathBuf,
+    /// First byte of the whole file this part covers, last byte (both included), and how many bytes it holds.
+    from: u64,
+    to: u64,
+    want: u64,
+    /// How many of its bytes are on disk already.
+    have: u64,
+}
+
+/// Where the parallel download ended.
+enum Parts {
+    Done,
+    Stopped(u8),
+    /// The host did not keep to the ranges it promised.
+    Single,
+}
+
+/// Why one part stopped.
+enum PartErr {
+    /// The connection broke; asking again from where it stopped may help.
+    Lost(String),
+    /// Paused or cancelled.
+    Stopped(u8),
+    /// The host ignored the range: the whole file is fetched over one connection instead.
+    Single,
+}
+
+/// Where one part of a file fetched in parts is kept while it is on its way.
+fn part_part(path: &Path, i: u64) -> PathBuf {
+    PathBuf::from(format!("{}.p{i}", part(path).display()))
+}
 async fn stopped(signal: &AtomicU8) {
     while signal.load(Ordering::SeqCst) == RUN {
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -513,6 +724,101 @@ mod tests {
         let r = net.through_api(url).await.unwrap().send().await.unwrap();
         assert!(r.status().is_success() && r.url().host_str() != Some("github.com"), "{}", r.url());
         assert_eq!(r.text().await.unwrap(), direct);
+    }
+
+    /// A small server of its own that sends a byte array and, when `ranges` is set, honours `Range: bytes=a-b`.
+    fn file_server(body: Vec<u8>, ranges: bool) -> String {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("127.0.0.1:{}", l.local_addr().unwrap().port());
+        let body = Arc::new(body);
+        std::thread::spawn(move || {
+            for conn in l.incoming() {
+                let Ok(mut c) = conn else { break };
+                let body = body.clone();
+                std::thread::spawn(move || {
+                    let mut got = vec![];
+                    let mut buf = [0; 4096];
+                    while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match c.read(&mut buf) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => got.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&got).to_lowercase();
+                    let asked = head.lines().find_map(|l| l.strip_prefix("range: bytes=").map(|r| r.trim().to_string()));
+                    let (a, b, partial) = match (asked, ranges) {
+                        (Some(r), true) => {
+                            let (a, b) = r.split_once('-').unwrap_or(("", ""));
+                            let a = a.parse::<usize>().unwrap_or(0);
+                            let b = b.parse::<usize>().ok().map_or(body.len() - 1, |b| b.min(body.len() - 1));
+                            (a, b, true)
+                        }
+                        _ => (0, body.len() - 1, false),
+                    };
+                    let part = &body[a..=b];
+                    let ok = if partial { "206 Partial Content" } else { "200 OK" };
+                    let mut head = format!("HTTP/1.1 {ok}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nETag: \"x\"\r\nConnection: close\r\n", part.len());
+                    if partial {
+                        head.push_str(&format!("Content-Range: bytes {a}-{b}/{}\r\n", body.len()));
+                    }
+                    head.push_str("\r\n");
+                    let _ = c.write_all(head.as_bytes());
+                    let _ = c.write_all(part);
+                });
+            }
+        });
+        addr
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_big_file_comes_over_several_connections_and_is_put_together_in_order() {
+        let body: Vec<u8> = (0..5_000_000usize).map(|i| (i % 251) as u8).collect();
+        let addr = file_server(body.clone(), true);
+        let t = tempfile::tempdir().unwrap();
+        let net = Net::new(t.path().join("cache"), None).unwrap();
+        let all = Downloads::new(t.path().join("downloads.json"), Arc::new(net), Box::new(|_| {})).unwrap();
+        let sha = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&body));
+        all.items.lock().unwrap().push(Item {
+            id: "1".into(), info: ModInfo::default(), version: None, file: "mod.zip".into(), url: format!("http://{addr}/mod.zip"), path: t.path().join("mod.zip"),
+            sha256: Some(sha), size: 0, received: 0, state: State::Queued, error: None, speed: 0, etag: None, added: String::new(),
+        });
+        all.start("1");
+        for _ in 0..400 {
+            if !matches!(all.get("1").unwrap().state, State::Queued | State::Active) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let got = all.get("1").unwrap();
+        assert_eq!((got.state, got.error.clone()), (State::Done, None));
+        assert_eq!(std::fs::read(&got.path).unwrap(), body, "the parts are in order");
+        // No part files stay behind.
+        let left: Vec<_> = std::fs::read_dir(t.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n.contains(".part")).collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_host_that_promises_ranges_but_sends_whole_files_still_gets_through() {
+        let body: Vec<u8> = (0..4_500_000usize).map(|i| (i % 241) as u8).collect();
+        let addr = file_server(body.clone(), false);
+        let t = tempfile::tempdir().unwrap();
+        let net = Net::new(t.path().join("cache"), None).unwrap();
+        let all = Downloads::new(t.path().join("downloads.json"), Arc::new(net), Box::new(|_| {})).unwrap();
+        all.items.lock().unwrap().push(Item {
+            id: "1".into(), info: ModInfo::default(), version: None, file: "mod.zip".into(), url: format!("http://{addr}/mod.zip"), path: t.path().join("mod.zip"),
+            sha256: None, size: 0, received: 0, state: State::Queued, error: None, speed: 0, etag: None, added: String::new(),
+        });
+        all.start("1");
+        for _ in 0..400 {
+            if !matches!(all.get("1").unwrap().state, State::Queued | State::Active) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let got = all.get("1").unwrap();
+        assert_eq!((got.state, got.error.clone()), (State::Done, None));
+        assert_eq!(std::fs::read(&got.path).unwrap(), body);
     }
 
     #[tokio::test(flavor = "multi_thread")]

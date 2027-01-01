@@ -41,6 +41,16 @@ export const COLOURS = [
   ["sky", en("Sky")],
   ["silver", en("Silver")],
 ];
+/** How often a source's list is read again, in minutes. As kept in the settings and the core. */
+const READ_EVERY: [mins: number, name: string][] = [
+  [15, en("Every 15 minutes")],
+  [30, en("Every 30 minutes")],
+  [60, en("Every hour")],
+  [120, en("Every 2 hours")],
+  [360, en("Every 6 hours")],
+  [720, en("Every 12 hours")],
+  [1440, en("Every day")],
+];
 const KEYS = [
   [en("Ctrl K"), en("Search for a mod, page or setting")],
   [en("Ctrl F"), en("Search on this page")],
@@ -393,6 +403,25 @@ export function SettingsPage() {
           <p className="soft">
             {t("Palm uses only sites with real GTA VI mods, last checked by hand on {date}. A mod appears in Discover once Palm has found that it is for GTA VI and has a file to install.", { date: day(s.boot.sources[0].checked) })}
           </p>
+          <Line
+            name={t("Read each source every")}
+            text={t("How long a source's mod list counts as current before its site is asked again. New mods show up after that at the latest. The app reads by itself while it is open; the ↻ button on the market always asks right away.")}
+          >
+            <select
+              value={set.sourceRefreshMins || 60}
+              aria-label={t("Read each source every")}
+              onChange={async (e) => {
+                // The next read uses the new time at once: a list older than it is asked for again.
+                if (await save({ sourceRefreshMins: Number(e.target.value) })) void s.refreshCatalogue(false);
+              }}
+            >
+              {READ_EVERY.map(([mins, name]) => (
+                <option key={mins} value={mins}>
+                  {t(name)}
+                </option>
+              ))}
+            </select>
+          </Line>
           {s.boot.sources.map((x) => {
             const state = s.catalogue?.sources.find((i) => i.id === x.id);
             return (

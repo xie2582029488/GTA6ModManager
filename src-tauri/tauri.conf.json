@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: http://thumb.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src ipc: http://ipc.localhost wss://palm-modpacks.palm-mods.workers.dev"
+      "csp": "default-src 'self'; img-src 'self' data: http://thumb.localhost http://thumb2.localhost http://thumb3.localhost http://thumb4.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src ipc: http://ipc.localhost wss://palm-modpacks.palm-mods.workers.dev"
     }
   },
   "bundle": {

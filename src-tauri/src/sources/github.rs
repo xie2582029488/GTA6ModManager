@@ -108,7 +108,7 @@ impl Source for GitHub {
             let mut out = Listing { mods: vec![], fetched_at: u64::MAX, stale: None };
             for q in QUERIES {
                 let url = format!("https://api.github.com/search/repositories?q={q}&per_page=100");
-                let (page, body) = net.json::<Page>(&url, 6 * 3600, fresh).await?;
+                let (page, body) = net.json::<Page>(&url, super::read_every(), fresh).await?;
                 out.fetched_at = out.fetched_at.min(body.fetched_at);
                 out.stale = out.stale.or(body.stale);
                 for r in page.items.into_iter().filter(is_gta_vi) {

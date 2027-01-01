@@ -19,8 +19,6 @@ pub const VREONE_URL: &str = "https://vreone.cn/api/tequila/mods.json";
 pub const VREONE_HOME: &str = "https://vreone.cn/";
 /// The prefix of a source the user added in the settings.
 pub const CUSTOM: &str = "custom-";
-/// How long the list counts as current.
-const TTL: u64 = 3 * 3600;
 
 /// Where each such source's JSON list lives, by source id: set when a list is fetched and when the
 /// user's own sources are laid out at start, so a mod's description can be looked up by its id.
@@ -118,7 +116,7 @@ pub fn mods(v: &Value, source: &str) -> Vec<ModInfo> {
 pub async fn fetch(net: &Net, source: &str, url: &str, fresh: bool) -> Result<Listing> {
     ensure!(url.starts_with("https://"), "A source needs an https address");
     remember(source, url);
-    let body = net.get(url, TTL, 24 << 20, fresh).await?;
+    let body = net.get(url, super::read_every(), 24 << 20, fresh).await?;
     let v: Value = serde_json::from_slice(&body.bytes).with_context(|| format!("Unexpected answer from {url}"))?;
     let mods = mods(&v, source);
     ensure!(!mods.is_empty(), "The site changed its mod list");
@@ -131,7 +129,7 @@ pub async fn page(net: &Net, m: &ModInfo, fresh: bool) -> Result<Page> {
     let id = m.uid.split_once(':').map(|(_, id)| id).unwrap_or_default().to_string();
     let url = if m.source == VREONE { VREONE_URL.to_string() } else { LISTS.lock().ok().and_then(|map| map.get(&m.source).cloned()).unwrap_or_default() };
     ensure!(!url.is_empty() && url.starts_with("https://"), "This source's list has not been read yet, so its description is not at hand");
-    let body = net.get(&url, TTL, 24 << 20, fresh).await?;
+    let body = net.get(&url, super::read_every(), 24 << 20, fresh).await?;
     let v: Value = serde_json::from_slice(&body.bytes).context("Unexpected answer from the site")?;
     let about = v["mods"]
         .as_array()

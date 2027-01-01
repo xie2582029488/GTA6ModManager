@@ -114,7 +114,7 @@ impl Source for PortWatch {
     }
     fn list<'a>(&'a self, net: &'a Net, fresh: bool) -> BoxFuture<'a, Result<Listing>> {
         Box::pin(async move {
-            let (file, body) = net.json::<File>(FILE, 7200, fresh).await?;
+            let (file, body) = net.json::<File>(FILE, super::read_every(), fresh).await?;
             Ok(Listing {
                 mods: file.mods.into_iter().filter_map(convert).collect(),
                 fetched_at: body.fetched_at,

@@ -130,14 +130,14 @@ fn changelog(html: &str) -> Vec<Release> {
 
 pub async fn versions(net: &Net, m: &ModInfo, fresh: bool) -> Result<Vec<Release>> {
     ensure!(m.page.starts_with(PAGES), "Unusual page address: {}", m.page);
-    let body = net.get(&m.page, 6 * 3600, 4 << 20, fresh).await?;
+    let body = net.get(&m.page, super::read_every(), 4 << 20, fresh).await?;
     Ok(changelog(&String::from_utf8_lossy(&body.bytes)))
 }
 
 /// The author's own text from the page's "About this mod" part, as Markdown, for Palm's description tab.
 pub async fn page(net: &Net, m: &ModInfo, fresh: bool) -> Result<super::gta6modsfr::Page> {
     ensure!(m.page.starts_with(PAGES), "Unusual page address: {}", m.page);
-    let body = net.get(&m.page, 6 * 3600, 6 << 20, fresh).await?;
+    let body = net.get(&m.page, super::read_every(), 6 << 20, fresh).await?;
     let html = String::from_utf8_lossy(&body.bytes);
     let about = super::gta6modsfr::markdown(description(&html).trim());
     Ok(super::gta6modsfr::Page { version: m.version.clone(), about, home: None })
@@ -175,14 +175,14 @@ impl Source for Gta6Mods {
     fn home<'a>(&'a self, net: &'a Net, m: &'a ModInfo) -> BoxFuture<'a, Result<Option<String>>> {
         Box::pin(async move {
             ensure!(m.page.starts_with(PAGES), "Unusual page address: {}", m.page);
-            let body = net.get(&m.page, 6 * 3600, 4 << 20, false).await?;
+            let body = net.get(&m.page, super::read_every(), 4 << 20, false).await?;
             let author = m.repo_url.strip_prefix("https://github.com/").unwrap_or_default().trim_end_matches('/');
             Ok(forge::own_repo(&m.name, author, description(&String::from_utf8_lossy(&body.bytes))))
         })
     }
     fn list<'a>(&'a self, net: &'a Net, fresh: bool) -> BoxFuture<'a, Result<Listing>> {
         Box::pin(async move {
-            let map = net.get(SITEMAP, 6 * 3600, 4 << 20, fresh).await?;
+            let map = net.get(SITEMAP, super::read_every(), 4 << 20, fresh).await?;
             let todo = pages(&String::from_utf8_lossy(&map.bytes));
             let found: Vec<Option<ModInfo>> = futures_util::stream::iter(todo)
                 .map(|(url, changed)| async move {

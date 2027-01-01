@@ -97,7 +97,9 @@ fn shrink(mut d: impl ImageDecoder, b: &[u8], width: u32) -> Result<Option<Vec<u
     p.apply_orientation(turn);
     let narrow = p.width() <= width;
     if !narrow {
-        p = p.resize(width, u32::MAX, FilterType::CatmullRom);
+        // A fast whole-pixel scale for list copies: several times quicker than the smooth filter, and on
+        // a picture shown at a few hundred pixels wide the difference does not show.
+        p = p.thumbnail(width, u32::MAX);
     }
     let mut out = vec![];
     let clear = p.color().has_alpha() && p.to_rgba8().pixels().any(|x| x[3] < 255);
@@ -108,7 +110,7 @@ fn shrink(mut d: impl ImageDecoder, b: &[u8], width: u32) -> Result<Option<Vec<u
         }
         DynamicImage::from(p.to_rgba8()).write_with_encoder(e)?;
     } else {
-        let mut e = JpegEncoder::new_with_quality(&mut out, 92);
+        let mut e = JpegEncoder::new_with_quality(&mut out, 86);
         if let Some(c) = colours {
             let _ = e.set_icc_profile(c);
         }

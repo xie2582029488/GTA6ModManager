@@ -455,6 +455,17 @@ export function App() {
     return () => window.removeEventListener("focus", again);
   }, [refresh]);
 
+  // The market reads its sources again by itself every so often, as set in Settings, Mod sources. Lists that
+  // are still current come from the cache, so this mostly costs nothing until their time is up.
+  const sourceEvery = boot?.settings.sourceRefreshMins || 60;
+  useEffect(() => {
+    if (!refresh) return;
+    const t = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshCatalogue(false);
+    }, Math.max(1, sourceEvery) * 60_000);
+    return () => window.clearInterval(t);
+  }, [refresh, sourceEvery, refreshCatalogue]);
+
   // Vodka may have been started, or mods changed, while another window was in front.
   useEffect(() => {
     const back = () => void reload();

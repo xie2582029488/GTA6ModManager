@@ -89,6 +89,7 @@ export type Settings = {
   sounds: boolean;
   startPage: string;
   refreshOnStart: boolean;
+  sourceRefreshMins: number;
   backupDays: number;
   deleteAfterInstall: boolean;
   autoUpdate: boolean;
@@ -637,9 +638,17 @@ export const pickMod = () =>
   }) as Promise<string | null>;
 
 /** Pictures load through the app, which caches them and checks they are pictures. Lists take a copy of the given width.
- * `retry` only makes the address different for a second try: the app leaves the extra part out. */
-export const thumb = (url: string, width?: number, retry = 0) =>
-  `http://thumb.localhost/?${width ? `s${width}` : "u"}=` + [...new TextEncoder().encode(url)].map((b) => b.toString(16).padStart(2, "0")).join("") + (retry ? `&r=${retry}` : "");
+ * `retry` only makes the address different for a second try: the app leaves the extra part out.
+ * Four host names lead to the same handler in the app: the window asks one host for only six pictures at a
+ * time, so a page full of tiles is spread over them and shows up sooner. */
+const THUMB_HOSTS = ["thumb", "thumb2", "thumb3", "thumb4"];
+export const thumb = (url: string, width?: number, retry = 0) => {
+  const hex = [...new TextEncoder().encode(url)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  let h = 0;
+  for (const ch of hex) h = (h * 33 + ch.charCodeAt(0)) >>> 0;
+  const host = THUMB_HOSTS[h % THUMB_HOSTS.length];
+  return `http://${host}.localhost/?${width ? `s${width}` : "u"}=` + hex + (retry ? `&r=${retry}` : "");
+};
 
 export const size = (n: number) =>
   n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`;

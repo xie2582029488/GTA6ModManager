@@ -54,7 +54,7 @@ fn convert(r: Repo, source: &str) -> ModInfo {
 
 /// `source` is "link" for a repository the user adds.
 pub async fn repo(net: &Net, repo: &str, source: &str, fresh: bool) -> Result<(ModInfo, u64, Option<String>)> {
-    let (r, body) = net.json::<Repo>(&format!("https://git.gtahub.st/api/v1/repos/{repo}"), 6 * 3600, fresh).await?;
+    let (r, body) = net.json::<Repo>(&format!("https://git.gtahub.st/api/v1/repos/{repo}"), super::read_every(), fresh).await?;
     Ok((convert(r, source), body.fetched_at, body.stale))
 }
 

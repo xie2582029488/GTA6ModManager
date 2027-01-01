@@ -21,8 +21,25 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::net::Net;
+
+/// How long a source's list is trusted before its site is asked again, in seconds. One hour unless
+/// the user chooses otherwise in Settings, Mod sources.
+pub const READ_EVERY_DEFAULT: u64 = 3600;
+/// The least and most a user may set: a minute is as often as a site should be asked, a week as rare.
+pub const READ_EVERY_RANGE: (u64, u64) = (60, 7 * 86_400);
+static READ_EVERY: AtomicU64 = AtomicU64::new(READ_EVERY_DEFAULT);
+
+/// Seconds a source list stays current. Read at each request, so a change needs no restart.
+pub fn read_every() -> u64 {
+    READ_EVERY.load(Ordering::Relaxed)
+}
+
+pub fn set_read_every(secs: u64) {
+    READ_EVERY.store(secs.clamp(READ_EVERY_RANGE.0, READ_EVERY_RANGE.1), Ordering::Relaxed);
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

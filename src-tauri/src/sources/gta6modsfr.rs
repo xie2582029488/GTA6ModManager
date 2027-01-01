@@ -167,7 +167,7 @@ fn read(html: &str) -> Page {
 
 pub async fn page(net: &Net, m: &ModInfo, fresh: bool) -> Result<Page> {
     ensure!(m.page.starts_with(PAGES), "Unusual page address: {}", m.page);
-    let body = net.get(&m.page, 6 * 3600, 6 << 20, fresh).await?;
+    let body = net.get(&m.page, super::read_every(), 6 << 20, fresh).await?;
     Ok(read(&String::from_utf8_lossy(&body.bytes)))
 }
 
@@ -266,7 +266,7 @@ impl Source for Gta6ModsFr {
         Box::pin(async move {
             let mut out = Listing { mods: vec![], fetched_at: u64::MAX, stale: None };
             for n in 1..=MOST_PAGES {
-                let body = match net.get(&format!("{LIST}{n}"), 6 * 3600, 8 << 20, fresh).await {
+                let body = match net.get(&format!("{LIST}{n}"), super::read_every(), 8 << 20, fresh).await {
                     Ok(b) => b,
                     // Asking past the last page is an error; it happens when that one is exactly full.
                     Err(_) if n > 1 => break,

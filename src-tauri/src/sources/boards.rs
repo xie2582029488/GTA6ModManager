@@ -20,9 +20,8 @@ pub const VICE: &str = "vicemods";
 pub(super) const LIBERTY_LIST: &str = "https://libertycity.net/files/gta-6/";
 pub(super) const VICE_LIST: &str = "https://vicemods.net/mods";
 
-/// How long the first pages count as current, and how long until everything is read again, which
-/// also drops what the site has removed.
-const TTL: u64 = 6 * 3600;
+/// How long until everything is read again, which also drops what the site has removed. The first
+/// pages count as current for sources::read_every() seconds.
 const ALL_AGAIN: u64 = 14 * 86_400;
 /// shortcut: 3000 mods at LibertyCity, raise it when the section outgrows this.
 const MOST_PAGES: usize = 300;
@@ -54,7 +53,7 @@ async fn walk(net: &Net, id: &str, at: fn(usize) -> String, read: Read, fresh: b
         let found = read(&String::from_utf8_lossy(&body.bytes));
         Ok((found, body.fetched_at, body.stale))
     };
-    let ((first, last), fetched_at, mut stale) = page(1, TTL, fresh).await?;
+    let ((first, last), fetched_at, mut stale) = page(1, super::read_every(), fresh).await?;
     let last = last.min(MOST_PAGES);
     let all = kept.mods.is_empty() || unix().saturating_sub(kept.read_at) > ALL_AGAIN;
     if stale.is_none() && all {
@@ -77,7 +76,7 @@ async fn walk(net: &Net, id: &str, at: fn(usize) -> String, read: Read, fresh: b
             if quiet == 2 {
                 break;
             }
-            let ((mods, _), _, old) = page(n, TTL, fresh).await?;
+            let ((mods, _), _, old) = page(n, super::read_every(), fresh).await?;
             stale = stale.or(old);
             quiet = if known(&kept, &mods) { quiet + 1 } else { 0 };
             new.extend(mods);
@@ -261,7 +260,7 @@ fn ours(m: &ModInfo) -> bool {
 
 pub async fn page(net: &Net, m: &ModInfo, fresh: bool) -> Result<Page> {
     ensure!(ours(m), "Unusual page address: {}", m.page);
-    let body = net.get(&m.page, TTL, 4 << 20, fresh).await?;
+    let body = net.get(&m.page, super::read_every(), 4 << 20, fresh).await?;
     Ok(read_page(m, &String::from_utf8_lossy(&body.bytes)))
 }
 

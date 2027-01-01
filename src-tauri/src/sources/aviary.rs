@@ -11,7 +11,6 @@ use crate::{net::Net, plan};
 pub const ID: &str = "aviary";
 pub(super) const PAGES: &str = "https://aviary.at/mods/";
 const FILE: &str = "https://raw.githubusercontent.com/CrumbleCode/aVIary-registry/published/index.json";
-const TTL: u64 = 6 * 3600;
 
 pub struct Aviary;
 
@@ -134,13 +133,13 @@ fn convert(all: &[Entry]) -> Vec<ModInfo> {
 
 async fn entry(net: &Net, m: &ModInfo, fresh: bool) -> Result<Entry> {
     let id = m.uid.strip_prefix(ID).and_then(|r| r.strip_prefix(':')).context("Not a mod from aVIary")?;
-    let (file, _) = net.json::<File>(FILE, TTL, fresh).await?;
+    let (file, _) = net.json::<File>(FILE, super::read_every(), fresh).await?;
     file.mods.into_iter().find(|e| e.id == id).context("aVIary no longer lists this mod.")
 }
 
 /// The pictures the registry has of a mod.
 pub async fn pictures(net: &Net, id: &str) -> Vec<String> {
-    let Ok((file, _)) = net.json::<File>(FILE, TTL, false).await else { return vec![] };
+    let Ok((file, _)) = net.json::<File>(FILE, super::read_every(), false).await else { return vec![] };
     file.mods.into_iter().find(|e| e.id == id).map(|e| e.images).unwrap_or_default()
 }
 
@@ -175,7 +174,7 @@ impl Source for Aviary {
     }
     fn list<'a>(&'a self, net: &'a Net, fresh: bool) -> BoxFuture<'a, Result<Listing>> {
         Box::pin(async move {
-            let (file, body) = net.json::<File>(FILE, TTL, fresh).await?;
+            let (file, body) = net.json::<File>(FILE, super::read_every(), fresh).await?;
             Ok(Listing { mods: convert(&file.mods), fetched_at: body.fetched_at, stale: body.stale })
         })
     }

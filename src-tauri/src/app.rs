@@ -69,6 +69,9 @@ pub struct Settings {
     pub sounds: bool,
     pub start_page: String,
     pub refresh_on_start: bool,
+    /// Minutes a source's mod list counts as current before its site is asked again. 60 (one hour) unless the
+    /// user chooses otherwise in Settings, Mod sources.
+    pub source_refresh_mins: u32,
     /// Days to keep backups; 0 keeps them until deleted by hand.
     pub backup_days: u32,
     pub delete_after_install: bool,
@@ -210,6 +213,7 @@ impl Default for Settings {
             sounds: true,
             start_page: "home".into(),
             refresh_on_start: true,
+            source_refresh_mins: 60,
             backup_days: 0,
             delete_after_install: false,
             auto_update: true,
@@ -427,6 +431,8 @@ impl App {
         }
         s.custom_sources.retain(|c| !c.id.is_empty() && !c.url.is_empty());
         fsx::write_json(&self.data.join("settings.json"), &s)?;
+        // Read at each source request, so the new interval works without a restart.
+        sources::set_read_every(u64::from(s.source_refresh_mins.max(1)) * 60);
         *lock(&self.settings) = s;
         Ok(())
     }
@@ -4397,7 +4403,7 @@ async fn thumb(net: &Net, url: &str) -> Result<Vec<u8>> {
 /// none. False when a better one is on its way: a moving picture takes seconds, so until then the author's own shows.
 async fn small_thumb(net: &Net, url: &str, width: u32) -> Result<(Vec<u8>, bool)> {
     // Full pictures take much memory while they are open.
-    static TURNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+    static TURNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
     static MOVING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
     static UNDER_WAY: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
     ensure!(crate::small::WIDTHS.contains(&width), "Not a width Palm shows");
@@ -4468,6 +4474,8 @@ impl App {
         if settings.download_dir.as_os_str().is_empty() {
             settings.download_dir = data.join("downloads");
         }
+        // How long a source's list is kept before the site is asked again: one hour unless the user chose.
+        sources::set_read_every(u64::from(settings.source_refresh_mins.max(1)) * 60);
         // A new install has nothing to catch up on; release notes show after updates only.
         if !agent && !settings.onboarded && settings.seen_notes.is_empty() {
             settings.seen_notes = env!("CARGO_PKG_VERSION").into();
@@ -4702,9 +4710,12 @@ pub fn run() {
             }
         }));
     }
-    app.plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .register_asynchronous_uri_scheme_protocol("thumb", |ctx, req, reply| {
+    let mut app = app.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_updater::Builder::new().build());
+    // Four names lead to the same picture handler. The window fetches at most six pictures from one host
+    // at a time, so a page of tiles and large tiles would otherwise wait in line; the front end spreads
+    // them over these names (see `thumb` in api.ts).
+    for scheme in ["thumb", "thumb2", "thumb3", "thumb4"] {
+        app = app.register_asynchronous_uri_scheme_protocol(scheme, |ctx, req, reply| {
             let app = ctx.app_handle().clone();
             // "u" asks for the author's own picture, "s240" for a copy 240 wide. A trailing "&r=1" asks again.
             let (size, rest) = req.uri().query().and_then(|q| q.split_once('=')).unwrap_or_default();
@@ -4726,8 +4737,9 @@ pub fn run() {
                 };
                 reply.respond(r.expect("valid response"));
             });
-        })
-        .setup(|app| Ok(setup(app.handle())?))
+        });
+    }
+    app.setup(|app| Ok(setup(app.handle())?))
         .invoke_handler(tauri::generate_handler![
             boot, dismiss_notice, save_settings, allow_program, find_folders, catalogue, catalogue_kept, verify_listings, releases, readme, pictures, precheck, translate_text, translate_many, mcp_clients, mcp_connect, mcp_disconnect, add_link, remove_link,
             download, site_open, site_close, site_say, site_pick, list_downloads, download_action, prepare, choose, discard, install, installed, still_works, uninstall_preview,
