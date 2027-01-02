@@ -34,6 +34,7 @@ import { Finder } from "./pages/Finder";
 import { Notes } from "./pages/Notes";
 import { ModTranslatePrompt } from "./pages/ModTranslate";
 import { VodkaWarning } from "./pages/Vodka";
+import { QqGroupNote } from "./QqGroup";
 import { WarningsNote } from "./pages/Warnings";
 import { CrashReports } from "./pages/CrashReports";
 import { Legal } from "./pages/Legal";
@@ -173,6 +174,7 @@ export function App() {
   const [legal, setLegal] = useState(false);
   const [vodka, setVodka] = useState(false);
   const [word, setWord] = useState(false);
+  const [qqGroup, setQqGroup] = useState(false);
   /** Open when the startup check runs: started by the Play button (autoStart) or opened on its own. */
   const [checkup, setCheckup] = useState<{ autoStart: boolean } | null>(null);
   const [updating, setUpdating] = useState(false);
@@ -404,6 +406,11 @@ export function App() {
     document.addEventListener("click", press, true);
     return () => document.removeEventListener("click", press, true);
   }, []);
+
+  // Shown once, after the first setup is done and nothing more urgent covers the window.
+  useEffect(() => {
+    if (boot?.settings.onboarded && boot.showQqGroup) setQqGroup(true);
+  }, [boot?.settings.onboarded, boot?.showQqGroup]);
 
   useEffect(() => {
     // Load the installed mods at the same time as boot, so the first screen waits for the slower one only once.
@@ -906,7 +913,7 @@ export function App() {
 
   const active = items.filter((i) => i.state === "active" || i.state === "queued").length;
   /** Something is in front of the window, so nothing else is asked now. */
-  const covered = vodka || word || legal || !!notes || inbox || suggesting || !!reporting || finding || !!ask || !!ai || updating || stuck === UPDATE_STOPPED;
+  const covered = vodka || word || qqGroup || legal || !!notes || inbox || suggesting || !!reporting || finding || !!ask || !!ai || updating || stuck === UPDATE_STOPPED;
   const answers = mail?.chats.reduce((all, c) => all + unread(c), 0) ?? 0;
   const count: Partial<Record<Page, number>> = { downloads: active,
     // Every update that waits: mods, mods kept at their version, and VISE or ViceHook put there by hand.
@@ -1078,6 +1085,14 @@ export function App() {
       {reporting && <Report start={reporting} repo={boot.repo} version={boot.version} onClose={() => setReporting(null)} />}
       {checkup && store && <Preflight autoStart={checkup.autoStart} onClose={() => setCheckup(null)} />}
       {finding && <Finder onClose={() => setFinding(false)} />}
+      {qqGroup && store && boot.settings.onboarded && !vodka && !word && !legal && !notes && (
+        <QqGroupNote
+          onClose={() => {
+            setQqGroup(false);
+            void store.attempt(() => api.qqGroupSeen());
+          }}
+        />
+      )}
       {vodka && store && (
         <VodkaWarning
           onClose={() => {

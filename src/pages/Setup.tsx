@@ -109,7 +109,7 @@ export function Setup() {
       <div className="steps">
         <Pick
           title={t("Runner")}
-          text={t("Mods are installed here. Choose Shadder's engine\\shadder-v11-engine.exe, larp-launcher.exe of larp-more-better (LMB), vodka-continued-launcher.exe, tequila-launcher.exe, or Suspect's launcher. You can add others later under Runners.")}
+          text={t("Mods are installed here. Choose Shadder's engine\\shadder-v11-engine.exe, larp-launcher.exe of larp-more-better (LMB), vodka-continued-launcher.exe, tequila-launcher.exe, Suspect's launcher, or larpcity-launcher.exe of CNF / LarpCity. You can add others later under Runners.")}
           value={runner}
           searched={!!found}
           found={found?.runners ?? []}

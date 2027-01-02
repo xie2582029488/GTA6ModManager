@@ -113,6 +113,8 @@ pub struct Settings {
     pub seen_vodka: bool,
     /// The developer's word about virus warnings was read.
     pub seen_warnings: bool,
+    /// The first-start invitation to the QQ group was shown.
+    pub seen_qq_group: bool,
     /// Show the notice about game files each time Palm starts.
     pub startup_notice: bool,
     /// "auto" follows the Windows language; otherwise "en", "de" or "zh".
@@ -296,6 +298,7 @@ impl Default for Settings {
             seen_notes: String::new(),
             seen_vodka: false,
             seen_warnings: false,
+            seen_qq_group: false,
             startup_notice: true,
             language: "auto".into(),
             agents_on: false,
@@ -1009,6 +1012,7 @@ pub struct Boot {
     show_notes: bool,
     show_vodka: bool,
     show_warnings: bool,
+    show_qq_group: bool,
     /// The Windows account name, for the welcome on Home. Shown only inside the app.
     user_name: Option<String>,
     /// This palm.exe, for the command that connects an AI agent.
@@ -1130,6 +1134,7 @@ fn boot_now(s: &App) -> Boot {
         show_notes: settings.onboarded && settings.seen_notes != env!("CARGO_PKG_VERSION"),
         show_vodka: !settings.seen_vodka,
         show_warnings: !settings.seen_warnings,
+        show_qq_group: !settings.seen_qq_group,
         user_name: user_name(),
         moved: move_offer(s),
         move_done: move_done(s),
@@ -1147,6 +1152,9 @@ fn boot(s: Tauri<App>) -> Boot {
     set.targets.retain(|t| !gone_twin(&t.exe, all.iter()));
     if set.targets.len() != n {
         let _ = s.save_settings(set);
+    }
+    if let Err(e) = s.adopt_launcher_mods_now() {
+        say(&s.data, &format!("Could not add the mods already in your runner: {e:#}"));
     }
     boot_now(&s)
 }
@@ -1200,6 +1208,7 @@ fn save_settings(s: Tauri<App>, settings: Settings) -> Res<Boot> {
         // The window may still hold the settings from before it was read.
         new.seen_vodka |= old.seen_vodka;
         new.seen_warnings |= old.seen_warnings;
+        new.seen_qq_group |= old.seen_qq_group;
         s.put_off(&mut new, &old);
         // What happened before the yes is not sent.
         let agreed = new.crash_reports == Some(true) && old.crash_reports != Some(true);
@@ -1224,6 +1233,9 @@ fn save_settings(s: Tauri<App>, settings: Settings) -> Res<Boot> {
         s.save_settings(new)
     })()
     .map_err(text)?;
+    if let Err(e) = s.adopt_launcher_mods_now() {
+        say(&s.data, &format!("Could not add the mods already in your runner: {e:#}"));
+    }
     Ok(boot_now(&s))
 }
 
@@ -2485,6 +2497,9 @@ pub struct InstalledMod {
 
 #[tauri::command(async)]
 fn installed(s: Tauri<App>) -> Res<Vec<InstalledMod>> {
+    if let Err(e) = s.adopt_launcher_mods_now() {
+        say(&s.data, &format!("Could not add the mods already in your runner: {e:#}"));
+    }
     installed_now(&s).map_err(text)
 }
 
@@ -2888,6 +2903,112 @@ async fn suspect_keep_off(app: AppHandle) -> Res<()> {
 #[tauri::command]
 async fn toggle_vise(app: AppHandle, on: bool) -> Res<()> {
     work(app, "Switching VISE", move |s| runner::toggle_vise(&s.idle_runner()?, on)).await
+}
+
+/// Take mods that the launcher already had before GTA6 Mod Manager was used into the installed
+/// list. Only records are written; no file in the runner is changed. Files recognised as one
+/// listed mod stay together, Tequila's own ModLibrary packages keep their title and grouping,
+/// and anything else becomes its own mod named after the file.
+impl App {
+    pub(crate) fn adopt_launcher_mods_now(&self) -> Result<usize> {
+        let Ok(_held) = self.claim(false) else { return Ok(0) };
+        let Some(r) = self.runner()? else { return Ok(0) };
+        if r.custom {
+            return Ok(0);
+        }
+        let records = self.library.load()?;
+        let bases = foundation::list(&r, &records);
+        let found: Vec<FoundMod> = runner::scan(&r)
+            .into_iter()
+            .filter(|f| !records.iter().any(|x| x.owns(&f.path)) && foundation::owner(&f.path, &bases).is_none())
+            .collect();
+        if found.is_empty() {
+            return Ok(0);
+        }
+        let pretty = |raw: &str| -> String {
+            let lower = raw.to_ascii_lowercase();
+            let cut = [".asi", ".dll", ".luau"].iter().find(|e| lower.ends_with(**e)).map(|e| raw.len() - e.len()).unwrap_or(raw.len());
+            raw[..cut].replace(['_', '-'], " ").trim().to_string()
+        };
+        let table = known::load(&self.data);
+        let hits: Vec<Option<known::Hit>> = found.iter().map(|f| known::recognise(&f.path, &f.name, &table)).collect();
+        let mut taken = vec![false; found.len()];
+        let mut added = 0usize;
+
+        // 1. Files recognised as one listed mod by name and checksum.
+        let mut by_uid: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (i, hit) in hits.iter().enumerate() {
+            if let Some(h) = hit {
+                by_uid.entry(h.uid.clone()).or_default().push(i);
+            }
+        }
+        for (uid, idx) in by_uid {
+            for &i in &idx {
+                taken[i] = true;
+            }
+            let group: Vec<FoundMod> = idx.iter().map(|&i| found[i].clone()).collect();
+            let h = hits[idx[0]].as_ref().unwrap();
+            let mut info = self.find(&uid).unwrap_or_else(|_| known::info(h));
+            if info.name.is_empty() {
+                info.name = h.name.clone();
+            }
+            let exact = idx.iter().all(|&i| hits[i].as_ref().is_some_and(|x| x.exact && x.version == h.version));
+            let mut says: Vec<String> = idx.iter().filter_map(|&i| stated(&found[i], hits[i].as_ref())).collect();
+            says.dedup();
+            let says = says.pop().filter(|_| says.is_empty());
+            self.library.adopt(&r, &group, info, if exact { h.version.clone() } else { says }, !exact)?;
+            added += 1;
+        }
+
+        // 2. Packages the launcher itself knows (Tequila's ModLibrary), kept together with their title.
+        for (id, title, files) in runner::launcher_packages(&r) {
+            let idx: Vec<usize> = (0..found.len()).filter(|&i| !taken[i] && files.iter().any(|p| runner::same_path(p, &found[i].path))).collect();
+            if idx.is_empty() {
+                continue;
+            }
+            for &i in &idx {
+                taken[i] = true;
+            }
+            let group: Vec<FoundMod> = idx.iter().map(|&i| found[i].clone()).collect();
+            let first = &group[0];
+            let name = pretty(&title);
+            let info = ModInfo {
+                uid: format!("file:{}", id.to_lowercase()),
+                source: "file".into(),
+                name: if name.is_empty() { pretty(&first.name) } else { name },
+                category: "unsorted".into(),
+                ..Default::default()
+            };
+            let mut says: Vec<String> = idx.iter().filter_map(|&i| stated(&found[i], None)).collect();
+            says.dedup();
+            let says = says.pop().filter(|_| says.is_empty());
+            self.library.adopt(&r, &group, info, says, false)?;
+            added += 1;
+        }
+
+        // 3. Everything else becomes a mod of its own.
+        for i in 0..found.len() {
+            if taken[i] {
+                continue;
+            }
+            let f = &found[i];
+            let name = pretty(&f.name);
+            let info = ModInfo {
+                uid: format!("file:{}", f.name.to_lowercase()),
+                source: "file".into(),
+                name: if name.is_empty() { f.name.clone() } else { name },
+                category: "unsorted".into(),
+                ..Default::default()
+            };
+            let says = stated(f, None);
+            self.library.adopt(&r, &[f.clone()], info, says, false)?;
+            added += 1;
+        }
+        if added > 0 {
+            self.say(&format!("Found {added} mod(s) already installed in {} and added them to the list", r.name));
+        }
+        Ok(added)
+    }
 }
 
 /// Manage files that were put there by hand, as one mod. Only ever on the user's click.
@@ -3512,6 +3633,13 @@ fn warnings_seen(s: Tauri<App>) -> Res<()> {
 }
 
 #[tauri::command(async)]
+fn qq_group_seen(s: Tauri<App>) -> Res<()> {
+    let mut set = s.settings();
+    set.seen_qq_group = true;
+    s.save_settings(set).map_err(text)
+}
+
+#[tauri::command(async)]
 fn notes_seen(s: Tauri<App>) -> Res<()> {
     let mut set = s.settings();
     set.seen_notes = env!("CARGO_PKG_VERSION").into();
@@ -3543,7 +3671,7 @@ fn add_target(s: Tauri<App>, exe: PathBuf, test: Option<bool>) -> Res<Boot> {
         let exe = runner::vodka_in(&exe).unwrap_or(exe);
         let (exe, launcher) = runner::picked(exe, &local())?;
         let r = runner::inspect(&exe, None, None)?;
-        ensure!(["Vodka", runner::CONTINUED, runner::TEQUILA, "Shadder", runner::LMB, runner::SUSPECT].contains(&r.name.as_str()) || r.custom, "Palm supports Shadder, LMB, Suspect, Vodka Continued, Tequila and a custom folder here");
+        ensure!(["Vodka", runner::CONTINUED, runner::TEQUILA, "Shadder", runner::LMB, runner::SUSPECT, runner::CNF].contains(&r.name.as_str()) || r.custom, "Palm supports Shadder, LMB, Suspect, Vodka Continued, Tequila, CNF and a custom folder here");
         let mut set = s.settings();
         let launcher = launcher.or_else(|| suspect_launcher(&set).filter(|_| r.name == runner::SUSPECT));
         if let Some(t) = test {
@@ -3568,7 +3696,11 @@ fn add_target(s: Tauri<App>, exe: PathBuf, test: Option<bool>) -> Res<Boot> {
             set.targets.retain(|t| !gone.contains(&t.exe));
             set.targets.push(Target { exe, launcher_exe: launcher, ..Default::default() });
         }
-        s.save_settings(set)
+        s.save_settings(set)?;
+        if let Err(e) = s.adopt_launcher_mods_now() {
+            say(&s.data, &format!("Could not add the mods already in your runner: {e:#}"));
+        }
+        Ok(())
     })()
     .map_err(text)?;
     Ok(boot_now(&s))
@@ -6090,7 +6222,7 @@ pub fn run() {
             uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, key_override, keys_switch, keys_in_game, keyboard, key_script_write, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
             purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, defender_update, open_protection_history, restart_app, uninstall_app, reveal,
             start_game, save_list, save_now, save_restore, save_forget, mod_sets, set_action, hunt_state, hunt_action, last_crash, undo_since, last_played,
-            options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, warnings_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
+            options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, warnings_seen, qq_group_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
             report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_clear, report::report_save,
             modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_submit, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget, modpacks::stars, modpacks::stars_mine, modpacks::star,
@@ -6966,5 +7098,57 @@ mod data_migration_tests {
         fs::write(new.join("settings.json"), "{}").unwrap();
         assert!(!migrate_legacy_data(&old, &new).unwrap());
         assert!(old.join("settings.json").exists());
+    }
+}
+
+
+#[cfg(test)]
+mod launcher_mods_tests {
+    use super::*;
+
+    #[test]
+    fn mods_already_in_the_runner_before_the_first_start_are_recognised() {
+        let (_f, exe) = crate::runner::tests::fixture();
+        let dir = exe.parent().unwrap().to_path_buf();
+        fs::write(dir.join("mods/First Mod.asi"), "MZ").unwrap();
+        fs::write(dir.join("scripts/first_script.luau"), "-- hi").unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let app = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        app.save_settings(Settings { runner_exe: Some(exe.clone()), ..app.settings() }).unwrap();
+        let added = app.adopt_launcher_mods_now().unwrap();
+        assert_eq!(added, 2);
+        let recs = app.library.load().unwrap();
+        assert!(recs.iter().any(|r| r.info.name == "First Mod" && r.adopted && r.owns(&dir.join("mods/First Mod.asi"))));
+        assert!(recs.iter().any(|r| r.info.name == "first script" && r.adopted && r.owns(&dir.join("scripts/first_script.luau"))));
+        assert_eq!(app.adopt_launcher_mods_now().unwrap(), 0, "nothing is added twice");
+        let b = boot_now(&app);
+        let target = b.targets.iter().find(|t| t.current).unwrap();
+        assert_eq!(target.mods, 2, "the launcher page counts mods added before the manager ran");
+    }
+
+    #[test]
+    fn tequila_launcher_packages_added_before_manager_keep_their_title_and_files() {
+        let (_f, exe) = crate::runner::tests::fixture();
+        let dir = exe.parent().unwrap().to_path_buf();
+        fs::remove_file(dir.join("vodka.exe")).unwrap();
+        fs::write(dir.join("tequila.exe"), "MZ").unwrap();
+        fs::write(dir.join("mods/pack_a.dll"), "MZ").unwrap();
+        fs::write(dir.join("scripts/pack_b.luau"), "-- b").unwrap();
+        fs::create_dir_all(dir.join("ModLibrary")).unwrap();
+        fs::write(
+            dir.join("ModLibrary/state.json"),
+            serde_json::json!({"packages":{"my-pack":{"title":"My Fancy Pack","files":{"mods/pack_a.dll":"","scripts/pack_b.luau":""}}}}).to_string(),
+        )
+        .unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let app = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        app.save_settings(Settings { runner_exe: Some(dir.join("tequila.exe")), ..app.settings() }).unwrap();
+        let added = app.adopt_launcher_mods_now().unwrap();
+        assert_eq!(added, 1);
+        let recs = app.library.load().unwrap();
+        let rec = recs.iter().find(|r| r.info.name == "My Fancy Pack").expect("launcher package title kept");
+        assert_eq!(rec.files.len(), 2);
+        assert_eq!(rec.info.uid, "file:my-pack");
+        assert!(rec.owns(&dir.join("mods/pack_a.dll")) && rec.owns(&dir.join("scripts/pack_b.luau")));
     }
 }

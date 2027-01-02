@@ -2745,6 +2745,16 @@ export const de: Record<string, string> = {
   "Press One-click connect: the window lists the AI apps found on this PC. Tick the ones to connect and press Connect selected; your choice is saved. Apps that take only a pasted JSON, such as Doubao, show a Copy JSON button right there.": "Drück Ein-Klick-Verbindung…: Das Fenster listet die KI-Apps auf diesem PC. Hak an, was verbunden werden soll, und drück Ausgewählte verbinden; deine Wahl wird gespeichert. Apps, die nur eingefügtes JSON nehmen (z. B. Doubao), zeigen dort einen JSON-kopieren-Knopf.",
   "Turn on Let AI agents connect above; connecting turns it on for you.": "Schalte oben 'KI-Agenten verbinden zulassen' ein; das Verbinden schaltet es für dich ein.",
   "Original project source": "Quellcode des Originalprojekts",
+  "CNF": "CNF-Launcher",
+  "CNF / LarpCity. Choose larpcity-launcher.exe, or larp.exe inside the bin folder.": "CNF / LarpCity. Wähle larpcity-launcher.exe oder larp.exe im bin-Ordner.",
+  "Palm supports Shadder, LMB, Suspect, Vodka Continued, Tequila, CNF and a custom folder here": "Hier unterstützt Palm Shadder, LMB, Suspect, Vodka Continued, Tequila, CNF und einen eigenen Ordner",
+  "Mods are installed here. Choose Shadder's engine\\shadder-v11-engine.exe, larp-launcher.exe of larp-more-better (LMB), vodka-continued-launcher.exe, tequila-launcher.exe, Suspect's launcher, or larpcity-launcher.exe of CNF / LarpCity. You can add others later under Runners.": "Mods werden hier installiert. Wähle Shadders engine\\shadder-v11-engine.exe, larp-launcher.exe von larp-more-better (LMB), vodka-continued-launcher.exe, tequila-launcher.exe, Suspects Launcher oder larpcity-launcher.exe von CNF / LarpCity. Weitere kannst du später unter Launcher hinzufügen.",
+  "Join the GTA6 Mod Manager QQ group": "Der QQ-Gruppe von GTA6 Mod Manager beitreten",
+  "Join QQ group": "QQ-Gruppe beitreten",
+  "Not now": "Nicht jetzt",
+  "GTA6 Mod Manager QQ group image": "Bild der QQ-Gruppe von GTA6 Mod Manager",
+  "QQ group number: {number}": "QQ-Gruppennummer: {number}",
+  "Scan the QR code or click Join QQ group to join the community, get help and share mods.": "Scanne den QR-Code oder klicke auf „QQ-Gruppe beitreten“, um der Community beizutreten, Hilfe zu bekommen und Mods zu teilen.",
 
 };
 

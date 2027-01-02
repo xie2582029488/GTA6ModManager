@@ -2760,6 +2760,16 @@ export const zh: Record<string, string> = {
   "Press One-click connect: the window lists the AI apps found on this PC. Tick the ones to connect and press Connect selected; your choice is saved. Apps that take only a pasted JSON, such as Doubao, show a Copy JSON button right there.": "点「一键连接…」会弹出窗口，列出这台电脑上识别到的 AI 软件。勾选要连接的软件再点「连接所选」，选择会被保存。只接受粘贴配置的软件（例如豆包）在窗口里直接提供「复制 JSON」按钮。",
   "Turn on Let AI agents connect above; connecting turns it on for you.": "打开上面的「允许 AI 智能体连接」；连接时也会自动为你打开。",
   "Original project source": "原项目源代码",
+  "CNF": "CNF 启动器",
+  "CNF / LarpCity. Choose larpcity-launcher.exe, or larp.exe inside the bin folder.": "CNF / LarpCity。选择 larpcity-launcher.exe，或它所在文件夹里 bin\\larp.exe。",
+  "Palm supports Shadder, LMB, Suspect, Vodka Continued, Tequila, CNF and a custom folder here": "这里 Palm 支持 Shadder、LMB、Suspect、Vodka Continued、Tequila、CNF 和自定义文件夹",
+  "Mods are installed here. Choose Shadder's engine\\shadder-v11-engine.exe, larp-launcher.exe of larp-more-better (LMB), vodka-continued-launcher.exe, tequila-launcher.exe, Suspect's launcher, or larpcity-launcher.exe of CNF / LarpCity. You can add others later under Runners.": "模组装在这里。请选 Shadder 的 engine\\shadder-v11-engine.exe、larp-more-better（LMB）的 larp-launcher.exe、vodka-continued-launcher.exe、tequila-launcher.exe、Suspect 的启动器，或 CNF / LarpCity 的 larpcity-launcher.exe。其他的以后可以在“启动器”页面添加。",
+  "Join the GTA6 Mod Manager QQ group": "加入 GTA6 模组管理器 QQ 群",
+  "Join QQ group": "加入 QQ 群",
+  "Not now": "暂不加入",
+  "GTA6 Mod Manager QQ group image": "GTA6 模组管理器 QQ 群图片",
+  "QQ group number: {number}": "QQ 群号：{number}",
+  "Scan the QR code or click Join QQ group to join the community, get help and share mods.": "扫描二维码或点击「加入 QQ 群」加入社区，获取帮助、交流模组。",
 
 };
 

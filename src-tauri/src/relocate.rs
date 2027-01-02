@@ -725,7 +725,7 @@ mod tests {
     fn a_release_beside_a_launcher_build_with_mods_is_offered_once() {
         let (_t, old, new) = two();
         let recs = [rec("map", "github:a/map", &old, &["mods/Map.asi"])];
-        let found = [detect::Candidate { path: new.join("vodka.exe"), found_by: detect::RELEASE.into(), version: None, test: false }];
+        let found = [detect::Candidate { path: new.join("vodka.exe"), found_by: detect::RELEASE.into(), version: None, test: false, kind: Some("Vodka".into()) }];
         let exe = old.join("vodka.exe");
         assert!(maybe(Some(&exe), &recs));
         let o = offer(&exe, &recs, &found, &[], None).expect("the launcher's release is where the mods should go");
@@ -733,7 +733,7 @@ mod tests {
         assert!(runner::same_path(&o.to_dir, &new) && runner::same_path(&o.from_dir, &old));
         assert!(offer(&exe, &recs, &found, &[], Some(&new.join("vodka.exe"))).is_none(), "\"later\" is remembered");
         assert!(offer(&exe, &recs, &found, &[new.join("vodka.exe")], None).is_none(), "a runner set up on purpose is left alone");
-        let other = [detect::Candidate { path: new.join("vodka.exe"), found_by: "Vodka's launcher".into(), version: None, test: false }];
+        let other = [detect::Candidate { path: new.join("vodka.exe"), found_by: "Vodka's launcher".into(), version: None, test: false, kind: Some("Vodka".into()) }];
         assert!(offer(&exe, &recs, &other, &[], None).is_none(), "a second install is not a move while the first one is there");
         fs::remove_file(&exe).unwrap();
         assert!(offer(&exe, &recs, &other, &[], None).is_some_and(|o| o.gone), "it is one once the old exe is gone");

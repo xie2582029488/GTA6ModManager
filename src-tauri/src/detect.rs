@@ -27,6 +27,8 @@ pub struct Candidate {
     pub version: Option<String>,
     /// A runner's test build, such as a release candidate.
     pub test: bool,
+    /// The runner kind from `runner::inspect` (Vodka, Tequila, CNF, LMB...); `None` for games.
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -39,7 +41,7 @@ impl Found {
     fn game(&mut self, dir: PathBuf, by: &str) {
         if runner::validate_game(&dir).is_ok() && !self.games.iter().any(|c| runner::same_path(&c.path, &dir)) {
             let version = runner::game_build(&dir);
-            self.games.push(Candidate { path: dir, found_by: by.into(), version, test: false });
+            self.games.push(Candidate { path: dir, found_by: by.into(), version, test: false, kind: None });
         }
     }
     fn runner(&mut self, exe: PathBuf, by: &str) {
@@ -75,7 +77,7 @@ impl Found {
                     self.game(game, "Suspect's launcher");
                 }
             }
-            self.runners.push(Candidate { path: exe, found_by: by.into(), version: r.version, test: r.test });
+            self.runners.push(Candidate { path: exe, found_by: by.into(), version: r.version, test: r.test, kind: Some(r.name) });
         }
     }
 }
@@ -279,5 +281,20 @@ mod tests {
         assert_eq!(f.runners.len(), 3, "{:?}", f.runners);
         assert!(f.runners.iter().any(|r| r.version.as_deref() == Some("0.9.0-rc.4") && r.test), "{:?}", f.runners);
         assert!(f.runners.iter().any(|r| r.version.as_deref() == Some("0.7.5")));
+    }
+}
+
+
+#[cfg(test)]
+mod cnf_detect_tests {
+    use super::*;
+
+    #[test]
+    fn cnf_is_detected_once_with_its_kind() {
+        let (t, exe, _launcher) = runner::tests::cnf_fixture();
+        let f = run(&t.path().join("local"), &t.path().join("roaming"), &[t.path().to_path_buf()]);
+        let hits: Vec<_> = f.runners.iter().filter(|r| r.kind.as_deref() == Some(runner::CNF)).collect();
+        assert_eq!(hits.len(), 1, "{:?}", f.runners);
+        assert!(runner::same_path(&hits[0].path, &exe));
     }
 }

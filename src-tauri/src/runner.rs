@@ -81,6 +81,43 @@ pub struct FoundMod {
     pub shadowed: bool,
 }
 
+/// Mod packages the runner's own launcher keeps track of (Tequila's `ModLibrary\state.json`):
+/// package id, title and the files it owns. Used to group and name mods added by the launcher
+/// before GTA6 Mod Manager was ever used.
+pub fn launcher_packages(r: &Runner) -> Vec<(String, String, Vec<PathBuf>)> {
+    if r.name != TEQUILA {
+        return vec![];
+    }
+    let json: Value = fsx::read_json(&r.dir.join("ModLibrary").join("state.json")).unwrap_or_default();
+    let Some(packages) = json.get("packages").and_then(Value::as_object) else { return vec![] };
+    let mut out = Vec::new();
+    for (id, package) in packages {
+        let title = package
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id.as_str())
+            .to_string();
+        let files: Vec<PathBuf> = package
+            .get("files")
+            .and_then(Value::as_object)
+            .map(|files| {
+                files
+                    .keys()
+                    .filter(|rel| !Path::new(rel).is_absolute())
+                    .map(|rel| r.dir.join(rel.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR)))
+                    .filter(|p| p.is_file())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !files.is_empty() {
+            out.push((id.clone(), title, files));
+        }
+    }
+    out
+}
+
 /// The parts of Vodka's `launcher-config.json` Palm reads. Palm never writes this file.
 #[derive(Debug, Default, Clone)]
 pub struct LauncherConfig {
@@ -147,7 +184,7 @@ pub fn version_of(exe: &Path) -> Option<String> {
 fn cnf_version(dir: &Path) -> Option<String> {
     let home = cnf_home(dir)?;
     let re = regex::Regex::new(r"v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)").ok()?;
-    for file in ["CHANGELOG.md", "changelog.md", "VERSION", "version.txt"] {
+    for file in ["CHANGELOG.md", "changelog.md", "BUILD.txt", "VERSION", "version.txt"] {
         if let Ok(t) = fs::read_to_string(home.join(file))
             && let Some(c) = re.captures(&t)
         {

@@ -279,6 +279,8 @@ export type Boot = {
   showVodka: boolean;
   /** The developer's word about virus warnings was not read yet. */
   showWarnings: boolean;
+  /** The first-start QQ group invitation was not shown yet. */
+  showQqGroup: boolean;
   /** The Windows account name, for the welcome on Home. */
   userName: string | null;
   /** This palm.exe, for connecting an AI agent. */
@@ -286,7 +288,7 @@ export type Boot = {
   /** The built-in GitHub mirrors (for "restore defaults"). */
   defaultMirrors?: string[];
 };
-export type Candidate = { path: string; foundBy: string; version: string | null; test: boolean };
+export type Candidate = { path: string; foundBy: string; version: string | null; test: boolean; /** Runner kind from the backend, such as CNF or LMB; null for games. */ kind?: string | null };
 export type SourceState = { id: string; count: number; fetchedAt: number | null; tookMs?: number | null; stale: string | null; error: string | null; /** Last real read took 8 s or more. */ slow?: boolean; /** Answered from its cache this round because it is slow. */ skipped?: boolean };
 export type LoadNode = { id: string; name: string; uid: string; version: string | null; enabled: boolean; kind: string; deps: string[]; dependents: string[]; missing: string[] };
 export type LoadGraph = { nodes: LoadNode[]; cycles: string[][]; missing: [string, string][]; disabledDeps: [string, string][]; fixable: string[] };
@@ -562,6 +564,7 @@ export const api = {
   mcpDisconnect: (id: string) => invoke<McpClient>("mcp_disconnect", { id }),
   notesSeen: () => invoke<void>("notes_seen"),
   warningsSeen: () => invoke<void>("warnings_seen"),
+  qqGroupSeen: () => invoke<void>("qq_group_seen"),
   vodkaSeen: () => invoke<void>("vodka_seen"),
   gameMods: () => invoke<GameMod[]>("game_mods"),
   movePreview: (from: string, to: string) => invoke<MovePreview>("move_preview", { from, to }),

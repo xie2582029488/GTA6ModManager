@@ -14,12 +14,15 @@ const KINDS: [name: string, file: RegExp | null, hint: string, test?: boolean][]
   ["Vodka", VODKA, en("Choose vodka.exe itself, not its launcher."), false],
   ["Vodka", VODKA, en("For Vodka's test builds, such as release candidates. Choose vodka.exe in the test build's folder. Its mods stay apart from the stable Vodka's."), true],
   ["Shadder", /[\\/]shadder[^\\/]*engine[^\\/]*\.exe$/i, en("Choose the engine exe inside Shadder's engine folder, not Shadder.exe.")],
-  ["LMB", /[\\/]larp[^\\/]*\.exe$/i, en("larp-more-better. Choose larp-launcher.exe, or larp.exe.")],
+  // Not CNF's larpcity-launcher.exe or bin\larp.exe, which belong to the CNF slot below.
+  ["LMB", /[\\/]larp(?!city)[^\\/]*\.exe$/i, en("larp-more-better. Choose larp-launcher.exe, or larp.exe.")],
   // Its launcher or its engine: Palm finds the one from the other.
   ["Suspect", /[\\/](?:victory-)?suspect[^\\/]*\.exe$/i, en("Choose its launcher, Suspect-Launcher.exe. Up to 2.4 it was VIctory-Suspect-Launcher.exe. Palm then finds the engine by itself, Classic or Native, and follows its updates.")],
   ["Vodka Continued", CONTINUED, en("Carries on from the original Vodka. Choose vodka-continued-launcher.exe, or vodka-continued.exe.")],
   // Not its command line tool, nor the program that prepares its Native engine.
   ["Tequila", /[\\/]tequila(?!-(?:mods|native))[^\\/]*\.exe$/i, en("Built on Vodka and VK. Choose tequila-launcher.exe, or tequila.exe. Its Classic and Native engines use the same mods.")],
+  // CNF / LarpCity: its launcher in the home folder, or its engine in bin.
+  ["CNF", /larpcity[^\\/]*\.exe$|[\\/]bin[\\/]larp\.exe$/i, en("CNF / LarpCity. Choose larpcity-launcher.exe, or larp.exe inside the bin folder.")],
   // The name the app gives a custom mod folder.
   ["Custom folder", null, en("For a runner Palm does not support. Palm copies mod files here, backs up what they replace, and can uninstall them. It cannot start the game, read saves or check mods here.")],
 ];
@@ -80,7 +83,7 @@ function useSetUp([name, file, hint, test]: Slot, target: RunnerTarget | undefin
     const ok = await s.attempt(async () => {
       const boot = await api.addTarget(path, test);
       // These are chosen by their launcher and listed by the engine it starts.
-      if (["Suspect", "LMB", "Vodka Continued", "Tequila"].includes(name)) now = boot.targets.find((x) => base(x.name) === name)?.exe ?? path;
+      if (["Suspect", "LMB", "Vodka Continued", "Tequila", "CNF"].includes(name)) now = boot.targets.find((x) => base(x.name) === name)?.exe ?? path;
       s.setBoot(boot);
       // A chosen folder with Vodka in it is set up as Vodka.
       const inside = !file && boot.targets.find((x) => isVodka(x.exe) && x.dir?.toLowerCase() === path.toLowerCase().replace(/[\\/]+$/, ""));
@@ -102,7 +105,7 @@ function useSetUp([name, file, hint, test]: Slot, target: RunnerTarget | undefin
     if (!file) return choose();
     setBusy(true);
     // In a stable or test slot, only a build of that kind; the other is left for its own slot.
-    const hit = await api.findFolders().then((f) => f.runners.find((r) => file.test(r.path) && (test === undefined || r.test === test)), () => undefined);
+    const hit = await api.findFolders().then((f) => f.runners.find((r) => (r.kind ? base(r.kind) === name : file.test(r.path)) && (test === undefined || r.test === test)), () => undefined);
     if (hit) await add(hit.path);
     else {
       s.toast(t("Palm found no {name} on this PC. Choose its exe yourself.", { name: kind }), true);
