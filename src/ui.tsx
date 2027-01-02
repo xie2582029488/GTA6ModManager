@@ -48,6 +48,8 @@ export type Store = {
   stepMod: (uid: string) => void;
   jobs: Record<string, Job>;
   install: (t: Target) => void;
+  /** Download only; the finished file waits on the Downloads page for the user to install it. */
+  download: (t: Target) => void;
   /** Same as install, but resolves to whether it finished; used by the built-in AI assistant. */
   installWait: (t: Target) => Promise<boolean>;
   /** Watched (favourited or listed) mods whose version changed since the user last saw them. */
@@ -179,7 +181,7 @@ export function Get({ mod, big }: { mod: Pick<ModInfo, "uid" | "name"> & Partial
       className={cls}
       aria-label={update ? t("Update {name}", { name: mod.name }) : t("Install {name}", { name: mod.name })}
       onClick={() => {
-        if (s.boot.runner) return s.install({ key: mod.uid, name: mod.name });
+        if (s.boot.runner) return s.download({ key: mod.uid, name: mod.name });
         s.toast(t("Set up a runner first, so Palm knows where to install mods."), true);
         s.go("settings", "folders");
       }}

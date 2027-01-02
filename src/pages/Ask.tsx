@@ -200,7 +200,7 @@ function Doubt({ ask, word }: { ask: Ask; word: Word }) {
 }
 
 const GRADE: Record<Blocked["grade"], { name: string; look: string; about: string }> = {
-  confirmed: { name: en("Confirmed threat"), look: "bad-text", about: en("Nothing was installed. Windows Security knows this file as malware. Leave the mod out. Palm makes no exception for such a file.") },
+  confirmed: { name: en("Confirmed threat"), look: "bad-text", about: en("Nothing was installed. Windows Security knows this file as malware. You can still install it after confirming the risk warning.") },
   guess: { name: en("High risk, not confirmed"), look: "bad-text", about: en("Nothing was installed. This is an automatic detection: the file resembles malware, but is no match with known malware. It can be a false alarm, but Palm cannot tell.") },
   unwanted: { name: en("Potentially unwanted software"), look: "warn-text", about: en("Nothing was installed. Windows Security does not call this file malware, but software many people do not want. Palm cannot tell whether that is right.") },
   unnamed: { name: en("High risk, not confirmed"), look: "bad-text", about: en("Nothing was installed. It can be a false alarm, but Palm cannot tell.") },
@@ -220,7 +220,8 @@ function Stopped({ ask, b }: { ask: Ask; b: Blocked }) {
     window.addEventListener("focus", back, { once: true });
     return () => window.removeEventListener("focus", back);
   }, [opened]);
-  const known = b.grade === "confirmed";
+  // Even a confirmed detection may be installed after the user confirms the risk warning in GTA6 Mod Manager.
+  const known = false;
   const inner = b.inner.length === 1 ? b.inner[0]!.split(/[\\/]/).pop() : undefined;
   const all = b.inner.length > 1 && (
     <ul className="flagged">

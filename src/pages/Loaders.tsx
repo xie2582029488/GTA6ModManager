@@ -116,7 +116,7 @@ export function TakeOver({ f }: { f: Foundation }) {
       icon={<Wrench size={15} />}
       disabled={s.boot.runner?.running || !!s.jobs[f.uid]}
       title={t("Palm installs VISE from its author in place of the one Suspect brings, and then updates and switches it. You can go back at any time.")}
-      onClick={() => s.install({ key: f.uid, name: f.name })}
+      onClick={() => s.download({ key: f.uid, name: f.name })}
     >
       {t("Let Palm manage it")}
     </Button>
@@ -178,12 +178,12 @@ export function Loaders() {
               ) : (
                 <>
                   {broken && (
-                    <Button kind="fix" icon={<Wrench size={15} />} disabled={stop} onClick={() => s.install({ key: f.uid, name: f.name })}>
+                    <Button kind="fix" icon={<Wrench size={15} />} disabled={stop} onClick={() => s.download({ key: f.uid, name: f.name })}>
                       {t("Repair")}
                     </Button>
                   )}
                   {update && (
-                    <Button kind="main" icon={<Download size={15} />} disabled={stop} onClick={() => s.install({ key: f.uid, name: f.name })}>
+                    <Button kind="main" icon={<Download size={15} />} disabled={stop} onClick={() => s.download({ key: f.uid, name: f.name })}>
                       {t("Update to {version}", { version: update.tag })}
                     </Button>
                   )}
@@ -198,7 +198,7 @@ export function Loaders() {
                     </Button>
                   )}
                   {!update && (
-                    <button type="button" className="icon box" disabled={stop} aria-label={t("Install {name} again", { name: f.name })} title={t("Install {name} again", { name: f.name })} onClick={() => s.install({ key: f.uid, name: f.name })}>
+                    <button type="button" className="icon box" disabled={stop} aria-label={t("Install {name} again", { name: f.name })} title={t("Install {name} again", { name: f.name })} onClick={() => s.download({ key: f.uid, name: f.name })}>
                       <RefreshCw size={17} />
                     </button>
                   )}

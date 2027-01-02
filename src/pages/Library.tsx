@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowUpCircle, Bookmark, Boxes, Bug, Check, ChevronDown, Copy, Download, ExternalLink, FolderOpen, FolderSearch, Gamepad2, Languages, Layers, LayoutGrid, List, ListTree, Package, RefreshCw, RotateCcw, Search, Share2, SlidersHorizontal, Trash2, TriangleAlert, Wrench, X } from "lucide-react";
-import { ago, api, CATEGORIES, day, isProgram, pickMod, programs, SOURCES, VICEHOOK, VISE, type Foundation, type Installed, type Loose, type ModInfo, type Rollback, type Spot } from "../api";
+import { ago, api, CATEGORIES, day, isProgram, pickMod, programs, SOURCES, VICEHOOK, VISE, type Backup, type Foundation, type Installed, type Loose, type ModInfo, type Rollback, type Spot } from "../api";
 import { Art, Button, Category, Empty, Findings, gameMoved, Get, Head, Modal, Switch, Tabs, useStore, Run, RunList, verdictText, wordNow } from "../ui";
 import { GameMods } from "./GameMods";
 import { GoneNote } from "./Gone";
@@ -13,6 +13,7 @@ import { Share } from "./Share";
 import { LoadOrder } from "./LoadOrder";
 import { Presets } from "./Presets";
 import { Transfer } from "./Transfer";
+import { BackupsPanel } from "./Backups";
 import { ModTranslate } from "./ModTranslate";
 import { en, t, tn, tr } from "../i18n";
 import { named, said, useModTextTick } from "../modtext";
@@ -20,7 +21,7 @@ import { named, said, useModTextTick } from "../modtext";
 const NEEDS: Record<string, string> = { vise: "VISE", vicehook: "ViceHook", "scripthook-vi": "ScriptHook VI" };
 const SORTS: Record<string, string> = { name: en("Name"), changed: en("Last changed"), type: en("Type of mod"), attention: en("Problems first") };
 const VERDICT = { red: 0, yellow: 1, green: 2 };
-const TABS = ["all", "enabled", "disabled", "updates"];
+const TABS = ["all", "enabled", "disabled", "updates", "backups"];
 const TOOLS = ["tools", "sets", "presets", "translate", "order", "hunt", "loaders", "folders", "game", "share", "copy"];
 /** Tiles, or a list whose rows unfold. Kept across starts, like the view of Discover. */
 const VIEWS = [
@@ -145,7 +146,7 @@ function Flags({ mod, on, open, update = true, onOpen }: { mod: Installed; on: b
   return (
     <div className="flags">
       {fresh && (
-        <button type="button" className="pill" disabled={s.boot.runner?.running} title={t("Update {name}", { name: r.info.name })} onClick={() => s.install({ key: r.info.uid, name: r.info.name })}>
+        <button type="button" className="pill" disabled={s.boot.runner?.running} title={t("Update {name}", { name: r.info.name })} onClick={() => s.download({ key: r.info.uid, name: r.info.name })}>
           <ArrowUpCircle size={13} aria-hidden /> {t("Update: {version}", { version: fresh.tag })}
         </button>
       )}
@@ -203,7 +204,7 @@ function Tile({ mod, update, onOpen }: { mod: Installed; update: boolean; onOpen
               <Status mod={mod} on={sw.on} />
               {!s.boot.runner?.custom && <Run word={wordNow(mod)} />}
               {update ? (
-                <Button kind="main" disabled={s.boot.runner?.running} onClick={() => s.install({ key: r.info.uid, name: r.info.name })}>
+                <Button kind="main" disabled={s.boot.runner?.running} onClick={() => s.download({ key: r.info.uid, name: r.info.name })}>
                   {t("Update")}
                 </Button>
               ) : (
@@ -340,7 +341,7 @@ function Inside({ mod, sw, row }: { mod: Installed; sw: ReturnType<typeof useSwi
           {s.jobs[r.info.uid] ? (
             <Get mod={r.info} />
           ) : (
-            <Button kind="main" icon={<Download size={15} />} disabled={running} onClick={() => s.install({ key: r.info.uid, name: r.info.name })}>
+            <Button kind="main" icon={<Download size={15} />} disabled={running} onClick={() => s.download({ key: r.info.uid, name: r.info.name })}>
               {t("Update")}
             </Button>
           )}
@@ -353,7 +354,7 @@ function Inside({ mod, sw, row }: { mod: Installed; sw: ReturnType<typeof useSwi
             {problems.some((f) => f.fix === "vise") && <Get mod={{ uid: VISE, name: "VISE" }} />}
             {problems.some((f) => f.fix === "vicehook") && <Get mod={{ uid: VICEHOOK, name: "ViceHook" }} />}
             {missing.map((m) => (
-              <Button key={m.uid} icon={<Download size={15} />} disabled={!!s.jobs[m.uid]} onClick={() => s.install({ key: m.uid, name: m.name })}>
+              <Button key={m.uid} icon={<Download size={15} />} disabled={!!s.jobs[m.uid]} onClick={() => s.download({ key: m.uid, name: m.name })}>
                 {t("Get {name}", { name: m.name })}
               </Button>
             ))}
@@ -411,7 +412,7 @@ function Inside({ mod, sw, row }: { mod: Installed; sw: ReturnType<typeof useSwi
               </Button>
             )}
             {parts && (
-              <Button disabled={running || !!s.jobs[r.info.uid]} onClick={() => s.install({ ...parts, parts: true })}>
+              <Button disabled={running || !!s.jobs[r.info.uid]} onClick={() => s.download({ ...parts, parts: true })}>
                 {t("Choose parts")}
               </Button>
             )}
@@ -521,6 +522,7 @@ export function Library() {
   const [folded, setFolded] = useState<string[] | null>(() => localStorage.getItem(FOLD_KEY)?.split("\n") ?? null);
   const [look, setLook] = useState(localStorage.getItem(VIEW_KEY) === "rows" ? "rows" : "tiles");
   const [rollbacks, setRollbacks] = useState<Rollback[]>([]);
+  const [backups, setBackups] = useState<Backup[]>([]);
   const [rolling, setRolling] = useState("");
   // Progressive pagination for large libraries: only the first N cards are mounted, with "load more".
   const [limit, setLimit] = useState(24);
@@ -600,6 +602,7 @@ export function Library() {
   useEffect(() => void api.placeCheck().then(setSpots, () => setSpots([])), [s.tick]);
   useEffect(() => void api.modFiles().then((f) => setLoose(f.filter((x) => !x.owner)), () => setLoose([])), [s.tick]);
   useEffect(() => void api.foundations().then(setBases, () => setBases([])), [s.tick]);
+  useEffect(() => void api.backups().then(setBackups, () => setBackups([])), [s.tick]);
   // An own mod may be a listed one. Finding that out needs the catalogue, which Discover loads; here it is asked for.
   const anyOwn = s.installed.some((m) => m.record.info.source === "file");
   useEffect(() => {
@@ -614,6 +617,30 @@ export function Library() {
   [kept.tab, kept.sort] = [view, sort];
   const show = (v: string) => s.setView("installed", v);
   const back = () => show(view);
+  useEffect(() => setLimit(24), [asked, q, type, sort, look]);
+  if (view === "backups") {
+    const backupUpdates =
+      s.installed.filter((m) => !!(s.updates?.updates[m.record.id] ?? s.updates?.kept?.[m.record.id])).length +
+      bases.filter((f) => f.present && !f.record && s.updates?.updates[`foundation:${f.id}`]).length;
+    return (
+      <>
+        <Head title={t("Backups")} />
+        <Tabs
+          label={t("Show")}
+          value={view}
+          onChange={show}
+          items={[
+            ["all", t("All mods"), s.installed.length],
+            ["enabled", t("Enabled"), s.installed.filter((m) => m.active).length],
+            ["disabled", t("Disabled"), s.installed.filter((m) => !m.active).length],
+            ["updates", t("Updates"), backupUpdates],
+            ["backups", t("Backups"), backups.length],
+          ]}
+        />
+        <BackupsPanel backups={backups} onChanged={async () => setBackups(await api.backups().catch(() => []))} />
+      </>
+    );
+  }
 
   const update = (m: Installed) => !!(s.updates?.updates[m.record.id] ?? s.updates?.kept?.[m.record.id]);
   const baseUpdates = bases.filter((f) => f.present && !f.record && s.updates?.updates[`foundation:${f.id}`]);
@@ -653,7 +680,6 @@ export function Library() {
     .filter((m) => (!kind || typeOf(m) === kind) && words.every((w) => text(m).includes(w)))
     .sort((a, b) => by[order](a, b) || a.record.info.name.localeCompare(b.record.info.name));
   const pageList = list.slice(0, limit);
-  useEffect(() => setLimit(24), [view, q, kind, order, look]);
   const waiting = s.installed.filter((m) => s.updates?.updates[m.record.id] && !s.jobs[m.record.info.uid] && !(s.boot.settings.loadersByHand && m.record.framework));
   const picked = s.installed.find((m) => m.record.id === shown);
   const strays = spots.length + loose.length;
@@ -722,6 +748,7 @@ export function Library() {
           ["enabled", t("Enabled"), tabs.enabled.length],
           ["disabled", t("Disabled"), tabs.disabled.length],
           ["updates", t("Updates"), tabs.updates.length + baseUpdates.length],
+          ["backups", t("Backups"), backups.length],
         ]}
       />
       {rollbacks.length > 0 && (

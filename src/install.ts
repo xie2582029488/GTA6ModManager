@@ -10,7 +10,7 @@ import { en, t, tr } from "./i18n";
 export type Failed = { uid: string; name: string; tag?: string; error: string };
 
 export type Job = { phase: "start" | "download" | "verify" | "ask" | "install" | "done"; pct: number };
-export type Target = { key: string; name: string; tag?: string; asset?: string; from?: From; /** Ask first which parts of it to install. */ parts?: boolean };
+export type Target = { key: string; name: string; tag?: string; asset?: string; from?: From; /** Ask first which parts of it to install. */ parts?: boolean; /** The user confirmed the risk warning for a flagged download. */ allowThreat?: boolean };
 export type Ask = { name: string; review?: Review; manual?: string; site?: boolean; uid?: string; /** Nothing, or nothing good, is known about the runner in use. */ word?: Word; /** Windows Security blocked the download. */ blocked?: Blocked; /** It holds a program and the user has not allowed that. The path: a file of their own. The list: the mod can come without them. */ program?: { path?: string; list?: Assessed[] }; /** Choose the parts to install, before anything else. */ parts?: boolean; /** The release holds several versions of the mod. */ files?: Asset[]; /** It looks like only a fix, and the mod is not there. */ fix?: boolean; /** The user changed something in the window, so this is the review from now on. */ changed?: (r: Review) => void; answer: (a: Answer) => void };
 /** Take this file of the release, go on with this review, install it without these folders, get VISE or another mod it needs first, use a file the user downloaded, say that the file is a program, leave its program out, or stop. */
 export type Answer = { asset: string } | { token: string } | { leave: string[] } | { path: string } | { dep: string; name: string } | "vise" | "back" | "go" | "program" | "without" | null;
@@ -52,7 +52,7 @@ const alsoStopped = (why: string, names: string[]) => (names.length ? `${why.rep
 const whatBlocked = async (t: Target): Promise<Blocked> =>
   (await api.blocked(t.key).catch(() => null)) ?? { file: t.name, inner: [], threat: null, version: null, from: "", sha256: null, published: false, grade: "unnamed" };
 
-export function useInstaller(onInstalled: (name: string, added: string[], uid: string) => Promise<void>, fail: (text: string, failed: Failed) => void, fetchLoaders: () => boolean, doubt: (uid: string) => Word | null, kept: (name: string, program?: string) => void, reload: () => Promise<void>) {
+export function useInstaller(onInstalled: (name: string, added: string[], uid: string) => Promise<void>, fail: (text: string, failed: Failed) => void, fetchLoaders: () => boolean, doubt: (uid: string) => Word | null, kept: (name: string, program?: string) => void, reload: () => Promise<void>, downloaded: (name: string) => void) {
   const [jobs, setJobs] = useState<Record<string, Job>>({});
   const [asks, setAsks] = useState<Ask[]>([]);
   /** Each install under way, with how it ends. */
@@ -95,6 +95,17 @@ export function useInstaller(onInstalled: (name: string, added: string[], uid: s
     [checkGone, set],
   );
 
+  /** Wait until this download finishes, fails or leaves the list. */
+  const arrived = useCallback(
+    (id: string, key: string) =>
+      new Promise<void>((ok, no) => {
+        waiting.current.set(id, { key, ok, no });
+        // It may have finished before anyone was listening.
+        void api.downloads().then(onDownloads, no);
+      }),
+    [onDownloads],
+  );
+
   useEffect(() => {
     const off = listen<{ done: number; total: number }>("progress", (e) =>
       // Only one change runs at a time, so this always belongs to the mod being installed.
@@ -131,12 +142,6 @@ export function useInstaller(onInstalled: (name: string, added: string[], uid: s
       let refreshed = false;
       /** A download to start over, and whether that was tried. */
       let [restart, restarted] = ["", false];
-      const arrived = (id: string) =>
-        new Promise<void>((ok, no) => {
-          waiting.current.set(id, { key: t.key, ok, no });
-          // It may have finished before anyone was listening.
-          void api.downloads().then(onDownloads, no);
-        });
       for (;;) {
         try {
           if (restart) {
@@ -144,7 +149,7 @@ export function useInstaller(onInstalled: (name: string, added: string[], uid: s
             restart = "";
             set(t.key, { phase: "download", pct: 0 });
             await api.downloadAction(id, "start");
-            await arrived(id);
+            await arrived(id, t.key);
           }
           if (!from) {
             const d = await api.download(t.key, tag, asset);
@@ -163,12 +168,12 @@ export function useInstaller(onInstalled: (name: string, added: string[], uid: s
               if (!a || typeof a === "string" || !("path" in a)) return null;
               from = { page: { uid: t.key, path: a.path } };
             } else {
-              await arrived(d.id);
+              await arrived(d.id, t.key);
               from = { download: d.id };
             }
           }
           set(t.key, { phase: "verify", pct: 1 });
-          return await api.prepare(from);
+          return await api.prepare(from, t.allowThreat);
         } catch (e) {
           const why = e instanceof Error ? e.message : String(e);
           if (why === KEPT && from) {
@@ -212,7 +217,59 @@ export function useInstaller(onInstalled: (name: string, added: string[], uid: s
         }
       }
     },
-    [ask, kept, onDownloads, reload, set],
+    [arrived, ask, kept, onDownloads, reload, set],
+  );
+
+  /** Download only. Nothing is unpacked or installed until the user clicks Install on the Downloads page. */
+  const download = useCallback(
+    async (t: Target): Promise<boolean> => {
+      if (running.current.has(t.key)) return false;
+      let end!: (ok: boolean) => void;
+      let ok = false;
+      running.current.set(t.key, new Promise((r) => (end = r)));
+      try {
+        let { tag, asset } = t;
+        set(t.key, { phase: "start", pct: 0 });
+        for (;;) {
+          const d = await api.download(t.key, tag, asset);
+          if (d.choices.length) {
+            set(t.key, { phase: "ask", pct: 0 });
+            const a = await ask({ name: t.name, uid: t.key, files: d.choices });
+            if (!a || typeof a === "string" || !("asset" in a)) return false;
+            [tag, asset] = [d.tag ?? tag, a.asset];
+            set(t.key, { phase: "start", pct: 0 });
+            continue;
+          }
+          if (!d.id) {
+            set(t.key, { phase: "ask", pct: 1 });
+            const a = await ask({ name: t.name, uid: t.key, manual: d.manual ?? "", site: d.site });
+            if (a === "program") throw new Error(PROGRAM);
+            if (!a || typeof a === "string" || !("path" in a)) return false;
+            // A file downloaded in the site window or the user's browser joins the Downloads list too.
+            await api.downloadTrack(t.key, a.path);
+            break;
+          }
+          set(t.key, { phase: "download", pct: 0 });
+          await arrived(d.id, t.key);
+          break;
+        }
+        ok = true;
+        downloaded(t.name);
+        return true;
+      } catch (e) {
+        if (!(e instanceof Cancelled)) {
+          play("warn");
+          const why = e instanceof Error ? e.message : String(e);
+          fail(`${t.name}: ${tr(why)}`, { uid: t.key, name: t.name, tag: t.tag, error: why });
+        }
+        return false;
+      } finally {
+        running.current.delete(t.key);
+        set(t.key, null);
+        end(ok);
+      }
+    },
+    [arrived, ask, downloaded, fail, set],
   );
 
   const install = useCallback(
@@ -344,5 +401,5 @@ export function useInstaller(onInstalled: (name: string, added: string[], uid: s
     [ask, doubt, fail, fetchAndCheck, fetchLoaders, kept, onInstalled, reload, set],
   );
 
-  return { jobs, ask: asks[0] as Ask | undefined, install, onDownloads };
+  return { jobs, ask: asks[0] as Ask | undefined, install, download, onDownloads };
 }

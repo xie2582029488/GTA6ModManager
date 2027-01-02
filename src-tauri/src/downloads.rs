@@ -497,6 +497,43 @@ impl Downloads {
         self.items.lock().unwrap().retain(|i| i.id != id);
         self.edit(id, true, |_| {});
     }
+    /// Take one entry off the list: cancel it when still running, optionally delete its file.
+    pub fn remove(&self, id: &str, delete: bool) -> Result<()> {
+        let i = self.get(id)?;
+        if matches!(i.state, State::Active | State::Queued | State::Paused) {
+            self.signal(id, CANCEL);
+        }
+        if delete {
+            let _ = std::fs::remove_file(&i.path);
+        }
+        self.forget(id);
+        Ok(())
+    }
+
+    /// Put a file the user downloaded by hand into the list as finished, so it can be installed
+    /// from the Downloads page like any other download.
+    pub fn track(&self, info: ModInfo, version: Option<String>, path: PathBuf) -> Result<String> {
+        ensure!(path.is_file(), "The downloaded file is not there");
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut items = self.items.lock().unwrap();
+        if let Some(i) = items.iter().find(|i| i.state == State::Done && i.path == path).cloned() {
+            return Ok(i.id);
+        }
+        let id = format!("{}-{}", chrono::Utc::now().timestamp_millis(), items.len());
+        let item = Item {
+            id: id.clone(), info, version, file, url: format!("file://{}", path.display()), path,
+            sha256: None, size, received: size, state: State::Done, error: None, speed: 0, etag: None,
+            added: chrono::Utc::now().to_rfc3339(), actual_sha256: None, hash_check: None, scan: None, threat: None, virustotal: None,
+        };
+        items.insert(0, item);
+        drop(items);
+        let snapshot = self.list();
+        let _ = fsx::write_json(&self.file, &snapshot);
+        (self.notify)(&snapshot);
+        Ok(id)
+    }
+
     /// Take finished entries off the list. The files stay unless `delete` is set.
     pub fn clear_done(&self, delete: bool) {
         for i in self.list().iter().filter(|i| i.state == State::Done) {
@@ -920,6 +957,30 @@ pub fn free_name(dir: &Path, file: &str, items: &[Item]) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tracked_hand_downloads_can_be_removed_with_or_without_their_file() {
+        let t = tempfile::tempdir().unwrap();
+        let net = Net::new(t.path().join("cache"), None).unwrap();
+        let all = Downloads::new(t.path().join("downloads.json"), Arc::new(net), Box::new(|_| {})).unwrap();
+        let file = t.path().join("by-hand.zip");
+        std::fs::write(&file, b"PK fake zip").unwrap();
+        let id = all.track(ModInfo::default(), Some("1.0".into()), file.clone()).unwrap();
+        let got = all.get(&id).unwrap();
+        assert_eq!((got.state, got.size, got.received), (State::Done, 11, 11));
+        assert!(got.url.starts_with("file://"));
+        // The same file is not listed twice.
+        assert_eq!(all.track(ModInfo::default(), Some("1.0".into()), file.clone()).unwrap(), id);
+        // Clearing the record keeps the file.
+        all.remove(&id, false).unwrap();
+        assert!(all.list().is_empty());
+        assert!(file.is_file());
+        // Deleting removes the file too.
+        let id = all.track(ModInfo::default(), Some("1.0".into()), file.clone()).unwrap();
+        all.remove(&id, true).unwrap();
+        assert!(all.list().is_empty());
+        assert!(!file.exists());
+    }
 
     #[test]
     fn names_never_collide() {

@@ -44,7 +44,7 @@ export function Share({ onClose }: { onClose: () => void }) {
             kind="main"
             disabled={!fresh.length || !s.boot.runner || s.boot.runner.running}
             onClick={() => {
-              fresh.forEach((m) => s.install({ key: m.uid, name: m.name }));
+              fresh.forEach((m) => s.download({ key: m.uid, name: m.name }));
               onClose();
             }}
           >

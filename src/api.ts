@@ -605,11 +605,14 @@ export const api = {
   siteSay: (text: string) => invoke<void>("site_say", { text }),
   sitePick: (uid: string) => invoke<ToPick | null>("site_pick", { uid }),
   downloads: () => invoke<Item[]>("list_downloads"),
-  downloadAction: (id: string, action: "start" | "pause" | "cancel" | "clear" | "clear-files") =>
+  downloadAction: (id: string, action: "start" | "pause" | "cancel" | "clear" | "clear-files" | "remove" | "remove-files") =>
     invoke<void>("download_action", { id, action }),
+  /** Add a file the user downloaded by hand to the Downloads list as finished. */
+  downloadTrack: (uid: string, path: string) => invoke<Item>("download_track", { uid, path }),
   /** SHA-256 + Windows Defender scan (+ optional VirusTotal hash lookup) of a finished download. */
   downloadVerify: (id: string) => invoke<Item>("download_verify", { id }),
-  prepare: (from: From) => invoke<Review>("prepare", { from }),
+  /** `allowThreat`: the user saw the risk warning for a flagged download and confirmed installing it anyway. */
+  prepare: (from: From, allowThreat = false) => invoke<Review>("prepare", { from, allowThreat }),
   /** Without `leftOut`, the folders to leave out stay as they are. */
   choose: (token: string, variant: string | null, place: Place, replaceGame: boolean | null, leftOut?: string[], add?: boolean) => invoke<Review>("choose", { token, variant, place, replaceGame, leftOut, add }),
   discard: (token: string) => invoke<void>("discard", { token }),
@@ -676,6 +679,7 @@ export const api = {
   backups: () => invoke<Backup[]>("backups"),
   restore: (id: string) => invoke<void>("restore_backup", { id }),
   purge: (days: number) => invoke<number>("purge_backups", { days }),
+  deleteBackups: (ids: string[]) => invoke<number>("delete_backups", { ids }),
   log: () => invoke<string>("log_tail"),
   diagnostics: () => invoke<string>("diagnostics"),
   clearCache: () => invoke<void>("clear_cache"),

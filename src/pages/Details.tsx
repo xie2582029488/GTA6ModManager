@@ -400,7 +400,7 @@ export function Details({ uid, near, onBack }: { uid: string; near: string[] | n
                       {!a.unusable && (
                         <Button
                           disabled={busy || !s.boot.runner}
-                          onClick={() => s.install({ key: uid, name: mod.name, tag: rel.tag, asset: a.name })}
+                          onClick={() => s.download({ key: uid, name: mod.name, tag: rel.tag, asset: a.name })}
                         >
                           {t("Install")}
                         </Button>

@@ -439,7 +439,7 @@ export function Home() {
                 kind="main"
                 icon={<Download size={15} />}
                 disabled={runner?.running}
-                onClick={() => bulk.forEach((m) => s.install(m))}
+                onClick={() => bulk.forEach((m) => s.download(m))}
               >
                 {bulk.length > 1 ? t("Update all ({n})", { n: bulk.length }) : t("Update")}
               </Button>

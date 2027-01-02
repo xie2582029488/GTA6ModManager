@@ -42,7 +42,7 @@ export function WhatsNew({ of: r }: { of: { id: string; info: ModInfo; version: 
               disabled={!!s.jobs[r.info.uid]}
               onClick={() => {
                 setOpen(false);
-                s.install({ key: r.info.uid, name: r.info.name });
+                s.download({ key: r.info.uid, name: r.info.name });
               }}
             >
               {t("Update")}
@@ -571,7 +571,7 @@ export function Base({ f, flag }: { f: Foundation; flag?: ReactNode }) {
           <b>
             {f.name}
             {update && f.present && (
-              <button type="button" className="pill" disabled={running || !!s.jobs[f.uid]} title={t("Update {name}", { name: f.name })} onClick={() => s.install({ key: f.uid, name: f.name })}>
+              <button type="button" className="pill" disabled={running || !!s.jobs[f.uid]} title={t("Update {name}", { name: f.name })} onClick={() => s.download({ key: f.uid, name: f.name })}>
                 <ArrowUpCircle size={13} aria-hidden /> {t("Update: {version}", { version: update.tag })}
               </button>
             )}
@@ -583,13 +583,13 @@ export function Base({ f, flag }: { f: Foundation; flag?: ReactNode }) {
         {flag}
         {f.present && about && <WhatsNew of={{ id: rec?.id ?? `foundation:${f.id}`, info: about, version: rec?.version ?? f.version }} />}
         {update && f.present && (
-          <Button kind="main" icon={<Download size={15} />} disabled={running || !!s.jobs[f.uid]} onClick={() => s.install({ key: f.uid, name: f.name })}>
+          <Button kind="main" icon={<Download size={15} />} disabled={running || !!s.jobs[f.uid]} onClick={() => s.download({ key: f.uid, name: f.name })}>
             {t("Update to {version}", { version: update.tag })}
           </Button>
         )}
         {!f.present && (needed || f.id === "vise") && !(f.id === "vicehook" && f.viaVise) && <Get mod={{ uid: f.uid, name: f.name }} />}
         {f.id === "vise" && f.present && !f.fixed && !f.files.some((p) => /xinput1_4\.dll/i.test(p)) && (
-          <Button kind="fix" icon={<Wrench size={15} />} disabled={busy || running || !!s.jobs[f.uid]} title={t("Its loader file xinput1_4.dll is missing, so it cannot load")} onClick={() => s.install({ key: f.uid, name: f.name })}>
+          <Button kind="fix" icon={<Wrench size={15} />} disabled={busy || running || !!s.jobs[f.uid]} title={t("Its loader file xinput1_4.dll is missing, so it cannot load")} onClick={() => s.download({ key: f.uid, name: f.name })}>
             {t("Repair")}
           </Button>
         )}
@@ -687,7 +687,7 @@ export function Places({ list }: { list: Spot[] }) {
       case "move":
         return <Button disabled={stop} onClick={() => void run(() => api.moveFile(fix.path), t("Moved"))}>{t("Move to {folder}", { folder: folderOf(fix.to) })}</Button>;
       case "get":
-        return <Button kind="main" disabled={stop || !!s.jobs[fix.uid]} onClick={() => s.install({ key: fix.uid, name: fix.name })}>{t("Get {name}", { name: fix.name })}</Button>;
+        return <Button kind="main" disabled={stop || !!s.jobs[fix.uid]} onClick={() => s.download({ key: fix.uid, name: fix.name })}>{t("Get {name}", { name: fix.name })}</Button>;
     }
   };
   return (

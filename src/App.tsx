@@ -332,7 +332,18 @@ export function App() {
         : toast(t("{name} is in your download folder. It is a program: Palm never starts it, and it can harm your PC.", { name }), true),
     [attempt, toast],
   );
-  const { jobs, ask, install, onDownloads } = useInstaller(installedNow, fail, useCallback(() => wantLoaders.current, []), useCallback((uid: string) => doubted.current(uid), []), kept, reload);
+  const downloaded = useCallback(
+    (name: string) =>
+      toast(t("Downloaded {name}. Install it manually on the Downloads page.", { name }), false, {
+        label: t("Open Downloads"),
+        run: () => {
+          setTrail([]);
+          setPage("downloads");
+        },
+      }),
+    [toast],
+  );
+  const { jobs, ask, install, download, onDownloads } = useInstaller(installedNow, fail, useCallback(() => wantLoaders.current, []), useCallback((uid: string) => doubted.current(uid), []), kept, reload, downloaded);
   const doubted = useRef<(uid: string) => Word | null>(() => null);
   const packs = usePacks(install, toast, reload, boot?.runner?.dir, (uid) => !!catalogueRef.current?.mods.some((m) => m.uid === uid));
   inUse.runner = boot?.runner?.name ?? "";
@@ -662,6 +673,7 @@ export function App() {
         report: (start) => setReporting(start ?? {}),
         suggest: () => setSuggesting(true),
         install: (t) => void install(t),
+        download: (t) => void download(t),
         installWait: install,
         watchUpdates,
         markWatchSeen,

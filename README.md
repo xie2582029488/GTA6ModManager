@@ -6,11 +6,11 @@
 
 - **作者**：孤独的狼
 - **QQ 群**：**1140207081**（GTA6 模组管理器交流群）
-- **版本**：2.7.11（完整更新日志见 [CHANGELOG.md](CHANGELOG.md)，软件内「更新日志」同步显示）
+- **版本**：2.7.18（完整更新日志见 [CHANGELOG.md](CHANGELOG.md)，软件内「更新日志」同步显示）
 - **许可**：MIT（见 [LICENSE](LICENSE)）
 - **仓库**：<https://github.com/xie2582029488/GTA6ModManager>
 
-> 当前进度：**2.7.11 已更新源码**（启动器页新增 CNF / LarpCity 入口并可一键设置；首次启动弹出加入 QQ 群窗口，群号 1140207081；启动器在首次使用前已安装的模组会自动纳入管理列表，龙舌兰模组包保留标题与分组；安装包待发布）。2.7.8 已更新源码（修复 GTA6-Mods.io sitemap 只读前 200 条导致尾部 8 个模组漏读，上限提高到 1000 条；修复 GitHub 来源每个主题只读第一页 100 条，现按 total_count 自动翻页读取全部；其他来源核对结果见更新日志）。2.7.6 已发布（新增 CNF / LarpCity 启动器适配并部署 Americas Launcher CNF v2.5.5 + LarpCity v1.4.4；新增装逼网 zbfgta6.cn 模组来源；设置 → 关于新增 QQ 邮箱反馈 2582029488@qq.com；龙舌兰更新到 v2.0.0 并修复 v2 native VISE 镜像误报）。从 0.9.0 起提供 **Windows 安装包（NSIS）与自动更新**，到 [Releases](https://github.com/xie2582029488/GTA6ModManager/releases) 下载安装包即可；已安装的旧版本启动时会检查本仓库的 Release 并自动提示更新（自动更新默认开启）。
+> 当前进度：**2.7.18 已更新源码**（下载安全与手动安装改造：被安全标记的下载可确认风险后安装；下载/更新只下载不再自动安装，统一在下载页手动点击安装；下载页新增「一键安装」、清除已完成弹窗选择仅清记录或彻底删除文件、多选批量清除记录/删除文件；模组列表页新增「备份」页并可查看已备份模组，备份页支持多选删除备份文件；安装包待发布）。2.7.11 已更新源码（启动器页新增 CNF / LarpCity 入口并可一键设置；首次启动弹出加入 QQ 群窗口，群号 1140207081；启动器在首次使用前已安装的模组会自动纳入管理列表，龙舌兰模组包保留标题与分组；安装包待发布）。2.7.8 已更新源码（修复 GTA6-Mods.io sitemap 只读前 200 条导致尾部 8 个模组漏读，上限提高到 1000 条；修复 GitHub 来源每个主题只读第一页 100 条，现按 total_count 自动翻页读取全部；其他来源核对结果见更新日志）。2.7.6 已发布（新增 CNF / LarpCity 启动器适配并部署 Americas Launcher CNF v2.5.5 + LarpCity v1.4.4；新增装逼网 zbfgta6.cn 模组来源；设置 → 关于新增 QQ 邮箱反馈 2582029488@qq.com；龙舌兰更新到 v2.0.0 并修复 v2 native VISE 镜像误报）。从 0.9.0 起提供 **Windows 安装包（NSIS）与自动更新**，到 [Releases](https://github.com/xie2582029488/GTA6ModManager/releases) 下载安装包即可；已安装的旧版本启动时会检查本仓库的 Release 并自动提示更新（自动更新默认开启）。
 
 ## 支持的启动器
 
@@ -204,6 +204,7 @@ src-tauri/
 
 | 版本 | 内容 |
 |---|---|
+| [2.7.18](CHANGELOG.md#2718---2027-01-02) | 被安全标记的下载确认风险后可安装；去除下载后自动安装，普通下载/更新只下载并统一在下载页手动安装；下载页新增「一键安装」；清除已完成弹窗选择仅清除记录（保留文件）或删除文件（彻底删除）；下载页新增多选并支持批量清除记录或删除文件；模组列表页新增「备份」页查看已备份模组；备份页支持多选并删除所选备份文件 |
 | [2.7.11](CHANGELOG.md#2711---2027-01-02) | 启动器页新增 CNF / LarpCity 入口并可一键设置（支持 larpcity-launcher.exe 与 bin\larp.exe，补 BUILD.txt 版本读取）；首次启动弹出加入 QQ 群窗口（群号 1140207081、链接 qm.qq.com/q/DfbThya7B0、附群图片，只显示一次）；首次启动/切换启动器/刷新时自动识别并纳入启动器先安装的模组（VISE 基础文件除外，龙舌兰 ModLibrary 包保留原始标题与分组） |
 | [2.7.8](CHANGELOG.md#278---2027-01-02) | 修复 GTA6-Mods.io sitemap 只读前 200 条（站点 209 条、尾部 8 个模组漏读），上限提高到 1000 条；修复 GitHub 来源每个主题只查第一页 100 条（三个查询实际 162/137/160 条），现按 total_count 自动翻页；核对 GTA6Mods.cn、装逼网、SixMods、GTA6-Mods.fr、LibertyCity、ViceMods、PortWatch、aVIary、GTAHub 均无抓取截断 |
 | [2.7.6](CHANGELOG.md#276---2027-01-02) | 新增 CNF / LarpCity 启动器适配并部署 Americas Launcher CNF v2.5.5 + LarpCity v1.4.4；新增装逼网 zbfgta6.cn 模组来源（站点 695 条、去重后约 693 个，默认开启）；设置 → 关于新增 QQ 邮箱反馈 2582029488@qq.com；龙舌兰更新到 v2.0.0 并修复 native VISE 镜像误报；核对 Suspect v3.3.1 / Vodka Continued 1.1.5 / LMB v0.9.1 / Shadder 无需额外适配 |

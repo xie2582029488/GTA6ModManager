@@ -1889,9 +1889,21 @@ async fn download_action(s: Tauri<'_, App>, id: String, action: String) -> Res<(
         "cancel" => s.downloads.cancel(&id),
         "clear" => s.downloads.clear_done(false),
         "clear-files" => s.downloads.clear_done(true),
+        "remove" => s.downloads.remove(&id, false).map_err(text)?,
+        "remove-files" => s.downloads.remove(&id, true).map_err(text)?,
         _ => return Err("Unknown action".into()),
     }
     Ok(())
+}
+
+/// Put a file the user downloaded by hand (through the site window or their own browser) into
+/// the Downloads list as finished, so every download is installed manually from there.
+#[tauri::command]
+async fn download_track(s: Tauri<'_, App>, uid: String, path: PathBuf) -> Res<Item> {
+    let m = s.find(&uid).map_err(text)?;
+    let version = m.version.clone();
+    let id = s.downloads.track(m, version, path).map_err(text)?;
+    s.downloads.get(&id).map_err(text)
 }
 
 /// Check a finished download: SHA-256 (always kept), Windows Defender scan, and an optional
@@ -1920,7 +1932,10 @@ async fn download_verify(s: Tauri<'_, App>, id: String) -> Res<Item> {
     let need_scan = item.actual_sha256.as_deref() != Some(actual.as_str()) || item.scan.is_none();
     if need_scan {
         let p = path.clone();
-        let answer = tokio::task::spawn_blocking(move || defender::scan(&p)).await.map_err(|e| text(e.into()))?;
+        let data = s.data.clone();
+        // Scan a copy (as prepare does when a file was let through before): Windows Security must not
+        // remove the download itself, so the user can still choose to install it after the risk warning.
+        let answer = tokio::task::spawn_blocking(move || defender::scan_apart(&p, &data).map(|(a, _)| a).unwrap_or(defender::Answer::Silent)).await.map_err(|e| text(e.into()))?;
         let (scan, threat) = match answer {
             defender::Answer::Nothing => ("clean", None),
             defender::Answer::Threat(t) => ("threat", Some(t)),
@@ -2077,8 +2092,8 @@ fn origin(m: &ModInfo) -> String {
 
 /// Unpack into a private staging folder and report on what is inside. Changes nothing else.
 #[tauri::command]
-async fn prepare(app: AppHandle, from: From) -> Res<Review> {
-    work(app, "Reading the mod", move |s| s.prepare_now(from)).await
+async fn prepare(app: AppHandle, from: From, allow_threat: Option<bool>) -> Res<Review> {
+    work(app, "Reading the mod", move |s| s.prepare_with(from, allow_threat.unwrap_or(false))).await
 }
 
 impl App {
@@ -2092,17 +2107,22 @@ impl App {
         all.get(key).or_else(|| all.values().find(|b| b.own.as_deref() == Some(Path::new(key)))).cloned()
     }
 
-    /// The blocked file, unless Windows knows it as malware: that one gets no exception from Palm.
+    /// The blocked file, after the user explicitly confirmed the risk warning in GTA6 Mod Manager.
     fn may_let_past(&self, uid: &str) -> Result<Blocked> {
-        let b = self.blocked_now(uid).context("Palm no longer knows which file was blocked. Install the mod again.")?;
-        ensure!(assess::grade(b.threat.as_deref()) != assess::Grade::Confirmed, "Windows Security names this file as known malware, so Palm does not make an exception for it.");
-        Ok(b)
+        self.blocked_now(uid).context("Palm no longer knows which file was blocked. Install the mod again.")
     }
 
     /// Unpack and check a mod. Run under `change`. A failure, and a check that found something
     /// worth asking about, are kept for "Ask an AI" and for a connected agent.
     pub(crate) fn prepare_now(&self, from: From) -> Result<Review> {
+        self.prepare_with(from, false)
+    }
+
+    /// `allow_threat` is set only after the user saw the risk warning for a flagged download and
+    /// chose to install it anyway: the local scan is skipped and its checksum mismatch accepted.
+    pub(crate) fn prepare_with(&self, from: From, allow_threat: bool) -> Result<Review> {
         let s = self;
+        let allow_risk = allow_threat && matches!(&from, From::Download(_));
         let (path, mut info, version, integrity, download) = match from {
             From::Download(id) => {
                 let i = s.downloads.get(&id)?;
@@ -2110,8 +2130,9 @@ impl App {
                 let integrity = match &i.sha256 {
                     Some(want) => {
                         // A file that is gone is explained below.
-                        ensure!(!i.path.exists() || fsx::sha256_file(&i.path)?.eq_ignore_ascii_case(want), "The file changed after it was downloaded. Download it again.");
-                        Integrity::Verified
+                        let same = !i.path.exists() || fsx::sha256_file(&i.path)?.eq_ignore_ascii_case(want);
+                        ensure!(same || allow_risk, "The file changed after it was downloaded. Download it again.");
+                        if same { Integrity::Verified } else { Integrity::NoChecksum }
                     }
                     None => Integrity::NoChecksum,
                 };
@@ -2170,10 +2191,13 @@ impl App {
         }
         let real = archive::real_name(&file);
         let past = s.let_past();
-        let let_in = past.contains(&sha256);
+        let let_in = allow_risk || past.contains(&sha256);
         let definitions = defender::definitions();
         let mut seen = assess::Seen::load(&s.data);
-        let (answer, logged) = if !let_in && past.contains(&real) {
+        let (answer, logged) = if allow_risk {
+            // The user already read the risk warning for this download and confirmed it.
+            (defender::Answer::Nothing, None)
+        } else if !let_in && past.contains(&real) {
             defender::scan_apart(&path, &s.data)?
         } else if !let_in && seen.is_clean(&sha256, definitions.as_deref()) {
             (defender::Answer::Nothing, None)
@@ -4682,6 +4706,23 @@ async fn purge_backups(app: AppHandle, days: u32) -> Res<usize> {
     work(app, "Deleting backups", move |s| s.library.purge(i64::from(days))).await
 }
 
+/// Delete the backup sets the user selected in the Backups tab: their backup files are removed.
+#[tauri::command]
+async fn delete_backups(app: AppHandle, ids: Vec<String>) -> Res<usize> {
+    work(app, "Deleting backups", move |s| {
+        let known: HashSet<String> = s.library.store.sets().into_iter().map(|b| b.id).collect();
+        let mut n = 0;
+        for id in ids {
+            ensure!(known.contains(&id), "This backup no longer exists");
+            s.library.store.drop_set(&id)?;
+            n += 1;
+        }
+        say(&s.data, &format!("Deleted {n} backup set(s) selected by the user"));
+        Ok(n)
+    })
+    .await
+}
+
 #[tauri::command(async)]
 fn log_tail(s: Tauri<App>) -> String {
     s.log_tail(300).join("\n")
@@ -6218,9 +6259,9 @@ pub fn run() {
     app.setup(|app| Ok(setup(app.handle())?))
         .invoke_handler(tauri::generate_handler![
             boot, dismiss_notice, save_settings, allow_program, find_folders, catalogue, catalogue_kept, verify_listings, releases, readme, pictures, precheck, translate_text, translate_many, translate_probe, mcp_clients, mcp_connect, mcp_disconnect, add_link, remove_link,
-            download, site_open, site_close, site_say, site_pick, list_downloads, download_action, download_verify, prepare, choose, discard, install, installed, still_works, uninstall_preview,
+            download, site_open, site_close, site_say, site_pick, list_downloads, download_action, download_track, download_verify, prepare, choose, discard, install, installed, still_works, uninstall_preview,
             uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, key_override, keys_switch, keys_in_game, keyboard, key_script_write, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
-            purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, defender_update, open_protection_history, restart_app, uninstall_app, reveal,
+            purge_backups, delete_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, defender_update, open_protection_history, restart_app, uninstall_app, reveal,
             start_game, save_list, save_now, save_restore, save_forget, mod_sets, set_action, hunt_state, hunt_action, last_crash, undo_since, last_played,
             options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, warnings_seen, qq_group_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
@@ -6611,15 +6652,34 @@ mod tests {
     }
 
     #[test]
-    fn known_malware_gets_no_exception_from_palm() {
+    fn a_flagged_download_needs_the_risk_confirmation_to_bypass_its_changed_checksum() {
+        let t = tempfile::tempdir().unwrap();
+        let (_f, exe) = crate::runner::tests::fixture();
+        let s = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
+        s.save_settings(Settings { runner_exe: Some(exe), ..s.settings() }).unwrap();
+        let dir = s.settings().download_dir;
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("risky.zip");
+        crate::archive::tests::make_zip(&path, &[("mods/Readme.txt", b"not a real mod")]);
+        let id = s.downloads.track(ModInfo { uid: "github:x/risky".into(), name: "Risky".into(), ..Default::default() }, Some("1.0".into()), path).unwrap();
+        // A published checksum that does not match the file: the ordinary path refuses it.
+        s.downloads.update(&id, false, |i| i.sha256 = Some("0".repeat(64)));
+        let err = match s.prepare_with(From::Download(id.clone()), false) { Ok(_) => panic!("a changed checksum must need confirmation"), Err(e) => e.to_string() };
+        assert!(err.contains("changed after it was downloaded"), "{err}");
+        // With the user's explicit confirmation the same download is accepted.
+        s.prepare_with(From::Download(id), true).unwrap();
+    }
+
+    #[test]
+    fn flagged_files_can_be_installed_after_the_user_confirms_the_risk() {
         let t = tempfile::tempdir().unwrap();
         let s = App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
         let ask = |threat: &str| {
             lock(&s.blocked).insert("github:x/m".into(), Blocked { file: "M.zip".into(), inner: vec![], threat: Some(threat.into()), version: None, from: String::new(), sha256: None, published: false, own: None });
             s.may_let_past("github:x/m").map(|b| b.file).map_err(|e| e.to_string())
         };
-        assert!(ask("Virus:DOS/EICAR_Test_File").unwrap_err().contains("known malware"));
-        assert_eq!(ask("Trojan:Win32/Wacatac.B!ml").unwrap(), "M.zip", "a guess stays the user's decision");
+        assert_eq!(ask("Virus:DOS/EICAR_Test_File").unwrap(), "M.zip", "the user's explicit risk confirmation is honoured");
+        assert_eq!(ask("Trojan:Win32/Wacatac.B!ml").unwrap(), "M.zip");
     }
 
     #[test]
