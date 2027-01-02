@@ -5664,7 +5664,7 @@ pub fn run() {
             options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, warnings_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
             report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_save,
-            modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget, modpacks::stars, modpacks::stars_mine, modpacks::star,
+            modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_submit, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget, modpacks::stars, modpacks::stars_mine, modpacks::star,
             pkg_list, pkg_add_root, pkg_remove_root, pkg_run, crash_isolate,
             load_order, load_order_set, load_order_auto, load_order_fix, update_rollbacks,
             presets_list, preset_save, preset_apply, preset_delete, preset_share, preset_import, preflight,

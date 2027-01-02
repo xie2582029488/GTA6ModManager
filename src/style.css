@@ -6114,3 +6114,69 @@ main > .tools + .week {
 .cap.picker-cap.active > b { color: var(--text); }
 .keyedit-picker { margin-top: 10px; }
 .keyedit-picker > p { margin: 8px 0 0; }
+
+/* v1.2.x: mouse buttons (incl. side buttons) + long-press drag key picker */
+.keys-board .cut { touch-action: none; cursor: grab; }
+.keys-board .cut:active { cursor: grabbing; }
+.caps button.cap, .caps div.cap { user-select: none; -webkit-user-select: none; }
+.cap.drag-over, .mouse-chips button.drag-over, .mouse-svg .mouse-zone.drag-over {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  filter: brightness(1.25);
+}
+.cap.drag-from, .mouse-chips button.drag-from, .mouse-svg .mouse-zone.drag-from { opacity: .65; }
+.mouse-svg { width: 104px; height: 92px; flex: none; overflow: visible; }
+.mouse-svg .mouse-body {
+  fill: color-mix(in srgb, var(--solid, var(--panel)) 84%, white 8%);
+  stroke: var(--line-hi);
+  stroke-width: 1.6;
+}
+.mouse-svg .mouse-zone {
+  fill: color-mix(in srgb, var(--solid, var(--panel)) 78%, white 6%);
+  stroke: var(--line-hi);
+  stroke-width: 1.4;
+  cursor: pointer;
+  transition: fill .12s ease, stroke .12s ease;
+}
+.mouse-svg .mouse-zone:hover { fill: color-mix(in srgb, var(--accent) 30%, var(--solid, var(--panel))); stroke: var(--accent); }
+.mouse-svg .mouse-zone.active,
+.mouse-svg .mouse-zone[class*="k-"] {
+  fill: color-mix(in srgb, var(--c, var(--accent)) 44%, var(--solid, var(--panel)));
+  stroke: var(--c, var(--accent));
+}
+.mouse-svg text.mouse-mark { fill: var(--text); stroke: none; font-size: 9px; font-weight: 700; pointer-events: none; }
+.mouse-side { display: grid; gap: 8px; min-width: 0; }
+.mouse-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mouse-chips button {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 5px 10px;
+  background: color-mix(in srgb, var(--solid, var(--panel)) 82%, transparent);
+  color: var(--soft);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.mouse-chips button:hover { border-color: var(--accent); color: var(--text); }
+.mouse-chips button.active,
+.mouse-chips button[class*="k-"] {
+  border-color: var(--c, var(--accent));
+  background: color-mix(in srgb, var(--c, var(--accent)) 22%, transparent);
+  color: var(--text);
+}
+.mouse-chips button i { font-style: normal; opacity: .75; }
+.keypicker-mouse {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--solid, var(--panel)) 72%, transparent);
+}
+.keypicker-mouse > p { flex-basis: 100%; margin: 0; }
+.keypicker-mouse .mouse-svg { width: 118px; height: 102px; }
+.mouse.picked-mouse { align-items: flex-start; }
+
+/* Mod settings form: translated option name + original key in small text */
+.ini .opt-orig { display: block; font-style: normal; font-size: 11.5px; color: var(--soft); opacity: .8; margin-top: 1px; }

@@ -9,6 +9,17 @@ import { KeyPicker, Keyboard, own } from "./Keyboard";
 import { keyLabel } from "./Loaders";
 import { StreamDeck } from "./StreamDeck";
 import { t, tn, tr } from "../i18n";
+import { said, useModTextTick } from "../modtext";
+
+/** Mod name in Chinese for the key list, dialogs and clash warnings. */
+function shownModName(s: ReturnType<typeof useStore>, m: ModKeys): string {
+  if (m.uid === "runner") return m.name === "Runner" || m.name === "runner" ? "启动器" : m.name;
+  if (m.uid === "palm") return "GTA6 模组管理器";
+  if (m.uid.startsWith("game:")) return m.name;
+  const info = s.catalogue?.mods.find((x) => x.uid === m.uid) ?? s.installed.find((i) => i.record.info.uid === m.uid)?.record.info;
+  if (info) return said(info).name;
+  return said({ uid: m.uid, name: m.name, summary: "" }).name;
+}
 
 const from = (k: KeyUse) =>
   k.file ? t("from {file}", { file: k.file }) : k.origin === "loader" ? t("menu of the loader") : k.origin === "runner" ? t("built into the runner") : t("from the description");
@@ -21,6 +32,8 @@ const padWord = (b: string, seen: string) => (/^(Up|Down|Left|Right)$/.test(b) ?
 
 /** Formats a key picked on the on-screen keyboard the way the settings file already writes its keys. */
 function stylePicked(picked: string, old: string, vk?: number): string {
+  // Mouse buttons keep their standard names (Mouse1..Mouse5, WheelUp/WheelDown) whatever the old format was.
+  if (/^(Mouse\d|Wheel(Up|Down))$/i.test(picked)) return picked;
   const was = old.trim().replace(/^["']|["']$/g, "");
   const last = was.split("+").pop()!.trim();
   if (/^\d{2,3}$/.test(was) && vk) return String(vk);
@@ -76,7 +89,7 @@ function KeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClose: ()
   };
   return (
     <Modal
-      title={t("Key for {option} in {name}", { option: use.action, name: mod.name })}
+      title={t("Key for {option} in {name}", { option: use.action, name: shownModName(s, mod) })}
       onClose={onClose}
       locked={busy}
       dirty={!!field && value !== field.value}
@@ -299,8 +312,8 @@ export function ModUse({ uid }: { uid: string }) {
 }
 
 /** The keys two switched-on mods both state. A loader's menu that is off does not count. */
-function clashes(all: ModKeys[]): { key: string; names: string[] }[] {
-  const uses = all.filter((m) => m.on).flatMap((m) => [...new Set(m.keys.filter((k) => k.key && !k.off && !k.inside).map((k) => k.key))].map((key) => ({ key, name: m.name })));
+function clashes(all: ModKeys[], nameOf: (m: ModKeys) => string): { key: string; names: string[] }[] {
+  const uses = all.filter((m) => m.on).flatMap((m) => [...new Set(m.keys.filter((k) => k.key && !k.off && !k.inside).map((k) => k.key))].map((key) => ({ key, name: nameOf(m) })));
   return [...new Set(uses.map((u) => u.key))].map((key) => ({ key, names: uses.filter((u) => u.key === key).map((u) => u.name) })).filter((c) => c.names.length > 1);
 }
 
@@ -313,7 +326,7 @@ function InGame({ all, now, setNow }: { all: ModKeys[]; now: Shown | null; setNo
   if (!s.boot.runner) return null;
   const name = t("Show in the game");
   const change = (on?: boolean, key?: number) => void s.attempt(async () => (setNow(await api.keysInGame(on, key)), await s.reload()));
-  const taken = now ? all.filter((m) => m.on && m.keys.some((k) => !k.off && !k.inside && k.key === now.key)).map((m) => m.name) : [];
+  const taken = now ? all.filter((m) => m.on && m.keys.some((k) => !k.off && !k.inside && k.key === now.key)).map((m) => shownModName(s, m)) : [];
   return (
     <div className="part keys-game">
       <div>
@@ -367,7 +380,9 @@ export function KeysPage() {
 
 /** Which mod uses which key. Read from each installed mod, so a new mod shows up by itself. */
 function Keys() {
+  useModTextTick();
   const s = useStore();
+  const modName = (m: ModKeys) => shownModName(s, m);
   const [all, setAll] = useState<ModKeys[] | null>(null);
   const [edit, setEdit] = useState<{ mod: ModKeys; use: KeyUse } | null>(null);
   const [file, setFile] = useState<{ mod: ModKeys; path: string } | null>(null);
@@ -391,7 +406,7 @@ function Keys() {
   useEffect(() => void api.keybindings().then(setAll, () => setAll([])), [s.tick, s.catalogue]);
   if (!all) return <p className="soft">{t("Reading the keys of your mods.")}</p>;
   // A key two switched-on mods state is the one thing worth pointing at.
-  const shared = clashes(all);
+  const shared = clashes(all, modName);
   const twice = shared.map((c) => c.key);
   const running = s.boot.runner?.running;
   // What is switched off does nothing in the game, so it shows only when asked for.
@@ -403,7 +418,7 @@ function Keys() {
   const isConflict = (k: KeyUse) => !!k.key && !k.off && !k.inside && twice.includes(k.key);
   const visible = list
     .map((m) => {
-      const modHit = !q || m.name.toLowerCase().includes(q);
+      const modHit = !q || m.name.toLowerCase().includes(q) || modName(m).toLowerCase().includes(q);
       const keys = m.keys.filter((k) => {
         if (onlyClash && !isConflict(k)) return false;
         if (modHit) return true;
@@ -475,8 +490,8 @@ function Keys() {
             return (
             <li key={m.uid} className={m.on ? "" : "dim"}>
               <div className="who">
-                <button type="button" onClick={() => (m.uid === "runner" ? s.go("runners") : m.uid.startsWith("game:") ? s.go("installed", "game") : s.openMod(m.uid))}>
-                  {m.name}
+                <button type="button" title={m.name} onClick={() => (m.uid === "runner" ? s.go("runners") : m.uid.startsWith("game:") ? s.go("installed", "game") : s.openMod(m.uid))}>
+                  {modName(m)}
                 </button>
                 {!m.on && <small> {t("off")}</small>}
                 {m.on && loose(m).length > 1 && (
@@ -528,9 +543,9 @@ function Keys() {
                     </button>
                     {canSwitch(m, k) ? (
                       // Palm does not know a key that was already off when it came: then it asks for one.
-                      <Switch on={!k.off} disabled={running} label={t("{option} in {name}", { option: k.action, name: m.name })} onChange={(on) => (on && !k.back ? setEdit({ mod: m, use: k }) : turn(m, [k], on))} />
+                      <Switch on={!k.off} disabled={running} label={t("{option} in {name}", { option: k.action, name: modName(m) })} onChange={(on) => (on && !k.back ? setEdit({ mod: m, use: k }) : turn(m, [k], on))} />
                     ) : ofHook(m, k) ? (
-                      <Switch on={!k.off} disabled={running} label={t("{option} in {name}", { option: t(k.action), name: m.name })} onChange={(on) => flip(m, [k], on, () => api.hookKeys(on, k.action))} />
+                      <Switch on={!k.off} disabled={running} label={t("{option} in {name}", { option: t(k.action), name: modName(m) })} onChange={(on) => flip(m, [k], on, () => api.hookKeys(on, k.action))} />
                     ) : (
                       <i className="no-switch" title={why(k)}>
                         {k.origin === "runner" ? "可修改" : k.origin === "text" || ofScript(k) ? t("only in game") : ""}
@@ -568,7 +583,7 @@ function Keys() {
       {file && (
         <Options
           id={file.mod.record!}
-          name={file.mod.name}
+          name={modName(file.mod)}
           paths={[file.path]}
           onClose={() => {
             setFile(null);

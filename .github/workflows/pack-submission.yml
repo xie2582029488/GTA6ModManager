@@ -1,0 +1,55 @@
+name: Publish player modpack submissions
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: pack-submission-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  ingest:
+    # Only issues created by the manager's "upload modpack" button carry this heading.
+    if: contains(github.event.issue.body, '### 模组包投稿')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and save modpack JSON
+        id: ingest
+        continue-on-error: true
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_USER: ${{ github.event.issue.user.login }}
+          RESULT_FILE: ${{ runner.temp }}/pack-result.txt
+        run: python3 scripts/ingest_pack_issue.py
+      - name: Commit player modpack
+        if: steps.ingest.outcome == 'success'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/modpacks/user-packs docs/modpacks/user-packs.json
+          if git diff --cached --quiet; then
+            echo "modpack unchanged"
+          else
+            git commit -m "feat(modpacks): accept player submission from #${{ github.event.issue.number }}"
+            for i in 1 2 3; do
+              git pull --rebase && git push && break
+              sleep 5
+            done
+          fi
+      - name: Comment result on issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f "${{ runner.temp }}/pack-result.txt" ]; then
+            gh issue comment "${{ github.event.issue.number }}" --body-file "${{ runner.temp }}/pack-result.txt"
+          fi
+      - name: Fail when submission was rejected
+        if: steps.ingest.outcome != 'success'
+        run: exit 1

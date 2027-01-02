@@ -5,8 +5,17 @@ import { ago, api, day, size, type Pack, type PackFollowed, type PackMod, type P
 import { INTENSITY, KIND, PACK_RUNNERS, PLACE, suits, toDecide, type PackState, type Picks } from "../packs";
 import { Art, Button, Empty, Head, inUse, Link, Modal, Run, RunnerPick, StarIt, Tabs, useStore } from "../ui";
 import { en, t, tn, tr } from "../i18n";
+import { named, said, useModTextTick } from "../modtext";
 import { Tour, type Stop } from "../Tour";
 import { DRAFT, PackEditor } from "./PackEditor";
+
+/** Chinese name of a mod inside a modpack: catalog entry first, else translate the raw pack mod name. */
+function packModName(uid: string, raw: string, listed?: { uid: string; name: string; summary?: string }): string {
+  if (listed) return named(listed as Parameters<typeof named>[0]);
+  if (!raw) return uid;
+  const { name } = said({ uid, name: raw, summary: "" });
+  return name === raw ? raw : `${name} (${raw})`;
+}
 
 /** Set once the tour was finished or skipped. */
 const TOURED = "palm.modpacks.tour";
@@ -378,11 +387,11 @@ function Mine({ show }: { show: (v: string) => void }) {
   const [key, setKey] = useState(false);
   const load = useCallback(() => void api.packsMine().then((x) => (setMine(x), setError("")), (e) => setError(String(e))), []);
   useEffect(load, [load]);
-  const keyButton = (
+  const keyButton = mine?.name ? (
     <Button icon={<KeyRound size={15} />} onClick={() => setKey(true)}>
       {t("Creator key")}
     </Button>
-  );
+  ) : null;
   return (
     <>
       {error ? (
@@ -390,7 +399,7 @@ function Mine({ show }: { show: (v: string) => void }) {
       ) : !mine ? (
         <Ghosts />
       ) : !mine.packs.length ? (
-        <Empty title={t("You have not published a modpack yet")} text={t("Put your favourite mods together and share them with everyone.")}>
+        <Empty title={t("You have not published a modpack yet")} text="在这里创建模组包并投稿到 GTA6ModManager 自有仓库：提交后在 GitHub Issue 上传投稿 JSON，作者审核合并后所有玩家都能在模组包预览里看到。">
           <div className="row">
             <Button kind="main" icon={<Plus size={15} />} onClick={() => show("edit:new")}>
               {t("Create a modpack")}
@@ -401,7 +410,11 @@ function Mine({ show }: { show: (v: string) => void }) {
       ) : (
         <>
           <div className="bar">
-            <p className="soft">{t("You publish as {name}. Only this PC can change these modpacks, so keep a copy of your creator key.", { name: mine.name })}</p>
+            <p className="soft">
+              {mine.name
+                ? t("You publish as {name}. Only this PC can change these modpacks, so keep a copy of your creator key.", { name: mine.name })
+                : "以下是你在这台电脑保存并投稿过的模组包；投稿会在 GitHub Issue 中提交，作者合并进仓库后所有玩家都能看到。"}
+            </p>
             {keyButton}
           </div>
           <div className="grid packs">
@@ -411,9 +424,11 @@ function Mine({ show }: { show: (v: string) => void }) {
                   <button type="button" className="icon" aria-label={t("Edit {name}", { name: p.name })} title={t("Edit {name}", { name: p.name })} onClick={() => show(`edit:${p.id}`)}>
                     <Pencil size={16} />
                   </button>
-                  <button type="button" className="icon" aria-label={t("Take {name} down", { name: p.name })} title={t("Take {name} down", { name: p.name })} onClick={() => setGone(p)}>
-                    <Trash2 size={16} />
-                  </button>
+                  {mine.name && (
+                    <button type="button" className="icon" aria-label={t("Take {name} down", { name: p.name })} title={t("Take {name} down", { name: p.name })} onClick={() => setGone(p)}>
+                      <Trash2 size={16} />
+                    </button>
+                  )}
                 </span>
               </PackCard>
             ))}
@@ -497,8 +512,10 @@ type Pick = "allow" | "without" | "skip";
 
 /** A mod with a program: what is known about it, from whom, and the user's decision. */
 function Warning({ mod, scan, pick, onPick }: { mod: PackMod; scan: Scan; pick: Pick | null; onPick?: (p: Pick) => void }) {
+  useModTextTick();
   const s = useStore();
   const listed = s.catalogue?.mods.find((m) => m.uid === mod.uid);
+  const shown = packModName(mod.uid, mod.name, listed);
   const page = listed?.repoUrl || listed?.page || (mod.uid.startsWith("github:") ? `https://github.com/${mod.uid.slice(7)}` : "");
   const programs = toDecide(scan);
   const whyOf = (file: string) => mod.programs.find((x) => x.file.toLowerCase() === file.toLowerCase())?.why;
@@ -506,7 +523,7 @@ function Warning({ mod, scan, pick, onPick }: { mod: PackMod; scan: Scan; pick: 
     <li className="pack-row">
       <details>
         <summary>
-          <b>{listed?.name ?? mod.name}</b>
+          <b>{shown}</b>
           {programs.map((p) => (
             <span key={p.file}>
               <code title={p.file}>{p.file.split("/").pop()}</code>
@@ -555,7 +572,7 @@ function Warning({ mod, scan, pick, onPick }: { mod: PackMod; scan: Scan; pick: 
         </div>
       </details>
       {onPick && (
-        <span className="pack-pick" role="group" aria-label={t("Your decision about {name}", { name: mod.name })}>
+        <span className="pack-pick" role="group" aria-label={t("Your decision about {name}", { name: shown })}>
           <Button aria-pressed={pick === "skip"} title={t("Leave this mod out")} onClick={() => onPick("skip")}>
             {t("Leave out")}
           </Button>
@@ -656,6 +673,7 @@ function Fits({ o, sure, setSure }: { o: PackOpen; sure: boolean; setSure: (v: b
 const INFO: Record<string, string> = { name: en("Name"), about: en("Description"), runner: en("Runner"), intensity: en("Usage intensity"), order: en("Install order") };
 
 function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
+  useModTextTick();
   const s = useStore();
   const [o, setO] = useState<PackOpen | null>(null);
   const [error, setError] = useState("");
@@ -707,7 +725,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
   const coming = pack.mods.filter((m) => ["install", "update"].includes(act.get(m.uid)?.act ?? ""));
   const checked = pack.mods.filter((m) => scans[m.uid]);
   const risky = pack.mods.filter((m) => toDecide(scans[m.uid]).length);
-  const strange = pack.mods.flatMap((m) => scans[m.uid]?.odd.map((x) => ({ ...x, mod: m.name })) ?? []);
+  const strange = pack.mods.flatMap((m) => scans[m.uid]?.odd.map((x) => ({ ...x, mod: packModName(m.uid, m.name, s.catalogue?.mods.find((c) => c.uid === m.uid)) })) ?? []);
   const odd = strange.filter((x) => !x.left_out);
   const leftOut = strange.filter((x) => x.left_out);
   const later = pack.mods.filter((m) => ["later", "failed"].includes(scans[m.uid]?.state ?? ""));
@@ -874,7 +892,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
             <ul>
               {later.map((m) => (
                 <li key={m.uid}>
-                  {m.name} {scans[m.uid]!.why && <small>{tr(scans[m.uid]!.why)}</small>}
+                  {packModName(m.uid, m.name, s.catalogue?.mods.find((c) => c.uid === m.uid))} {scans[m.uid]!.why && <small>{tr(scans[m.uid]!.why)}</small>}
                 </li>
               ))}
             </ul>
@@ -888,7 +906,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
             <p className="soft">{t("Their websites do not let Palm download. During the install, Palm shows you each page, then picks the file up, checks it and asks if it finds a program.")}</p>
             <ul>
               {byHand.map((m) => (
-                <li key={m.uid}>{m.name}</li>
+                <li key={m.uid}>{packModName(m.uid, m.name, s.catalogue?.mods.find((c) => c.uid === m.uid))}</li>
               ))}
             </ul>
           </div>
@@ -925,7 +943,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
                 <span className="pack-at num">{i + 1}</span>
                 {listed ? <Art mod={listed} size="row" /> : <div className="art none"><span className="cover"><Boxes strokeWidth={1.2} /></span></div>}
                 <div>
-                  <b>{listed ? <button type="button" onClick={() => s.openMod(m.uid)}>{listed.name}</button> : m.name}</b>
+                  <b>{listed ? <button type="button" onClick={() => s.openMod(m.uid)}>{named(listed)}</button> : packModName(m.uid, m.name)}</b>
                   <small>
                     {listed ? t("by {author}", { author: listed.author || t("unknown") }) : m.uid} · {m.version ?? t("newest version")}
                   </small>
@@ -951,7 +969,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
             <p className="soft">{t("An earlier version brought these. Palm uninstalls the ones you leave ticked.")}</p>
             {o.leaving.map((x) => (
               <label key={x.id} className="check">
-                <input type="checkbox" checked={!stay.includes(x.id)} onChange={() => setStay((all) => (all.includes(x.id) ? all.filter((y) => y !== x.id) : [...all, x.id]))} /> {x.name}
+                <input type="checkbox" checked={!stay.includes(x.id)} onChange={() => setStay((all) => (all.includes(x.id) ? all.filter((y) => y !== x.id) : [...all, x.id]))} /> {said({ uid: x.id, name: x.name, summary: "" }).name}
               </label>
             ))}
           </div>
@@ -971,10 +989,10 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
                 <p>{t("First version")}</p>
               ) : (
                 <ul>
-                  {!!c.added.length && <li className="plus">{t("Added: {list}", { list: c.added.join(", ") })}</li>}
-                  {!!c.removed.length && <li className="minus">{t("Removed: {list}", { list: c.removed.join(", ") })}</li>}
+                  {!!c.added.length && <li className="plus">{t("Added: {list}", { list: c.added.map((u) => { const info = s.catalogue?.mods.find((x) => x.uid === u); return info ? named(info) : u; }).join(", ") })}</li>}
+                  {!!c.removed.length && <li className="minus">{t("Removed: {list}", { list: c.removed.map((u) => { const info = s.catalogue?.mods.find((x) => x.uid === u); return info ? named(info) : u; }).join(", ") })}</li>}
                   {c.changed.map((x) => (
-                    <li key={x.name}>{t("{name}: {from} to {to}", { name: x.name, from: x.from ?? t("newest version"), to: x.to ?? t("newest version") })}</li>
+                    <li key={x.name}>{t("{name}: {from} to {to}", { name: said({ uid: "", name: x.name, summary: "" }).name, from: x.from ?? t("newest version"), to: x.to ?? t("newest version") })}</li>
                   ))}
                   {!!c.info.length && <li>{t("Changed: {list}", { list: c.info.map((k) => t(INFO[k] ?? k)).join(", ") })}</li>}
                 </ul>

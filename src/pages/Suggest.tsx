@@ -2,10 +2,12 @@
 import { useState } from "react";
 import { Check, Send } from "lucide-react";
 import { api, type Sent } from "../api";
-import { Button, Modal } from "../ui";
+import { Button, Modal, useStore } from "../ui";
 import { t, tr } from "../i18n";
+import { ideaIssueUrl, ISSUES_URL } from "../repo";
 
 export function Suggest({ onClose }: { onClose: () => void }) {
+  const s = useStore();
   // One key for the whole form, so an idea sent twice is stored once.
   const [key] = useState(() => crypto.randomUUID());
   const [title, setTitle] = useState("");
@@ -18,7 +20,11 @@ export function Suggest({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError("");
     try {
-      setSent(await api.reportSend(await api.reportMake({ key, title, category: "idea", description, steps: "", expected: "", actual: "", frequency: "once", error: "" }, [])));
+      const made = await api.reportMake({ key, title, category: "idea", description, steps: "", expected: "", actual: "", frequency: "once", error: "" }, []);
+      const done = await api.reportSend(made);
+      setSent(done);
+      // Keep the local record and open a pre-filled GitHub Issue on OUR repository.
+      await api.openUrl(ideaIssueUrl(title.trim(), description.trim(), made.version));
     } catch (e) {
       setError(String(e));
     }
@@ -30,11 +36,14 @@ export function Suggest({ onClose }: { onClose: () => void }) {
       <Modal key="sent" title={t("Suggest a feature")} onClose={onClose} glass foot={<Button kind="main" onClick={onClose}>{t("Done")}</Button>}>
         <div className="report-done" role="status">
           <Check size={34} aria-hidden />
-          <h3>{t("Thank you. Your idea was sent.")}</h3>
+          <h3>已在浏览器打开 GitHub 建议页面</h3>
           <p>
-            {t("Its number is")} <b className="log">{sent.id}</b>
+            编号 <b className="log">{sent.id}</b>
           </p>
-          <p className="soft">{t("An answer appears in Inbox, in the side bar.")}</p>
+          <p className="soft">请在打开的 GitHub 页面登录并点击 <b>Submit new issue</b> 提交给作者「孤独的狼」。如果浏览器没有自动打开，可点下方按钮手动打开。</p>
+          <Button icon={<Send size={15} />} onClick={() => void api.openUrl(ideaIssueUrl(title.trim(), description.trim(), s.boot?.version ?? ""))}>
+            重新打开 GitHub 建议页面
+          </Button>
         </div>
       </Modal>
     );
@@ -50,12 +59,12 @@ export function Suggest({ onClose }: { onClose: () => void }) {
         <>
           <Button disabled={busy} onClick={onClose}>{t("Cancel")}</Button>
           <Button kind="main" icon={<Send size={15} />} busy={busy} disabled={!title.trim()} onClick={() => void send()}>
-            {t("Send idea")}
+            在 GitHub 提交建议
           </Button>
         </>
       }
     >
-      <p className="soft">{t("What would make Palm better? Only Palm's developer reads it.")}</p>
+      <p className="soft">建议会发到作者「孤独的狼」的 GitHub 仓库 Issues（{ISSUES_URL}），不会发给原项目 Palm。</p>
       <label className="field">
         {t("What is your idea?")}
         <input data-focus maxLength={140} value={title} placeholder={t("In one sentence")} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
@@ -64,7 +73,7 @@ export function Suggest({ onClose }: { onClose: () => void }) {
         {t("How would it work, and what would it help with? (optional)")}
         <textarea rows={5} maxLength={4000} value={description} disabled={busy} onChange={(e) => setDescription(e.target.value)} />
       </label>
-      <p className="soft">{t("Palm sends this text and the versions of Palm, Windows and your runner. No logs, no list of mods.")}</p>
+      <p className="soft">点击提交后会打开 GitHub 新建 Issue 页面，内容已自动填好，确认后点 Submit new issue 即可；本机同时保留一份反馈记录。</p>
       {error && <p className="bad-text" role="alert">{tr(error)}</p>}
     </Modal>
   );

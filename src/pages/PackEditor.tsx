@@ -5,6 +5,16 @@ import { api, type ModInfo, type PackDraft, type PackMod, type Scan } from "../a
 import { INTENSITY, PACK_RUNNERS, toDecide } from "../packs";
 import { Art, Button, Empty, Modal, useStore } from "../ui";
 import { en, t, tn, tr } from "../i18n";
+import { named, said, useModTextTick } from "../modtext";
+import { packSubmissionIssueUrl } from "../repo";
+
+const shown = (uid: string, raw: string, listed?: { uid: string; name: string; summary?: string }) => {
+  if (listed) return named(listed as Parameters<typeof named>[0]);
+  if (!raw) return uid;
+  const { name } = said({ uid, name: raw, summary: "" });
+  return name === raw ? raw : `${name} (${raw})`;
+};
+const newPackId = () => "M-" + Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 32]).join("");
 
 /** Unfinished packs stay here until published, so nothing is lost by looking at another page. */
 export const DRAFT = "palm.modpacks.draft.";
@@ -30,6 +40,7 @@ const secure = (link: string) => {
 };
 
 export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id: string | null; onBack: () => void; onDone: (id: string) => void }) {
+  useModTextTick();
   const s = useStore();
   const key = DRAFT + (id ?? "new");
   const [w, setW] = useState<Work | null>(() => (localStorage.getItem(key) ? read(key) : id ? null : BLANK));
@@ -40,10 +51,11 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
   const [adding, setAdding] = useState<{ instead?: string } | null>(null);
   const [scans, setScans] = useState<Record<string, Scan>>({});
   const [busy, setBusy] = useState(false);
+  const [submitted, setSubmitted] = useState<{ id: string; path: string; json: string; url: string } | null>(null);
 
   const fetchIt = () =>
     void api.packOpen(id!).then(
-      ({ pack }) => (setError(""), setW({ ...BLANK, name: pack.name, about: pack.about, runner: pack.runner, intensity: pack.intensity, mods: pack.mods, base: pack.version })),
+      ({ pack }) => (setError(""), setW({ ...BLANK, name: pack.name, about: pack.about, creator: pack.creator, runner: pack.runner, intensity: pack.intensity, mods: pack.mods, base: pack.version })),
       (e) => setError(String(e)),
     );
   useEffect(() => {
@@ -115,20 +127,39 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
 
   const publish = async () => {
     setBusy(true);
-    let done = "";
     await s.attempt(async () => {
       const mods = w.mods.map((m) => {
         const scan = scans[m.uid];
         // The tag its source uses, so that everyone gets exactly this file.
         return { ...m, version: m.version && (scan?.version ?? m.version), programs: toDecide(scan).map((p) => ({ file: p.file, why: why(m, p.file).trim() })) };
       });
-      const { creator, note, base, ...pack } = w;
-      done = (await api.packPublish({ ...pack, mods }, creator.trim(), id, base, note)).id;
-    }, id ? t("The new version is out") : t("{name} is published", { name: w.name.trim() }));
+      const packId = id ?? newPackId();
+      const now = new Date().toISOString();
+      // Upload = save the pack JSON locally, then open a pre-filled Issue on OUR repository for the player to attach.
+      const pack = {
+        id: packId,
+        name: w.name.trim(),
+        about: w.about.trim(),
+        creator: w.creator.trim() || "anonymous",
+        runner: w.runner,
+        intensity: w.intensity,
+        version: id ? (w.base ?? 1) + 1 : 1,
+        created: now,
+        updated: now,
+        stars: 0,
+        count: mods.length,
+        programs: mods.reduce((n, m) => n + m.programs.length, 0),
+        faces: mods.slice(0, 4).map((m) => m.uid),
+        mods,
+        history: [],
+      };
+      const path = await api.packSubmit(pack);
+      const json = JSON.stringify(pack, null, 2);
+      const url = packSubmissionIssueUrl(pack, JSON.stringify(pack), path);
+      setSubmitted({ id: packId, path, json, url });
+      await api.openUrl(url);
+    }, id ? "投稿文件已生成" : "模组包投稿文件已生成");
     setBusy(false);
-    if (!done) return;
-    localStorage.removeItem(key);
-    onDone(done);
   };
   const next = () => {
     if (missing.length) return setTried(true);
@@ -290,7 +321,7 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
                     </select>
                     {listed && <Art mod={listed} size="row" />}
                     <div>
-                      <b>{listed?.name ?? m.name}</b>
+                      <b>{shown(m.uid, m.name, listed)}</b>
                       <small>{listed ? t("by {author}", { author: listed.author || t("unknown") }) : m.uid}</small>
                     </div>
                     <select value={m.version ?? ""} aria-label={t("Version of {name}", { name: m.name })} onChange={(e) => set({ mods: w.mods.map((x) => (x === m ? { ...x, version: e.target.value || null } : x)) })}>
@@ -340,7 +371,7 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
                   <li key={m.uid} className={toDecide(x).length ? "tall" : ""}>
                     {!x ? <Loader2 size={16} className="spin" aria-label={t("Checking")} /> : x.state === "clean" || x.state === "programs" && !toDecide(x).length ? <ShieldCheck size={16} className="ok-text" aria-hidden /> : <TriangleAlert size={16} className="warn-text" aria-hidden />}
                     <div>
-                      <b>{m.name}</b>
+                      <b>{shown(m.uid, m.name, s.catalogue?.mods.find((c) => c.uid === m.uid))}</b>
                       <small>
                         {m.version ? (x?.version ?? m.version) : t("Always the newest")}
                         {x && ` · ${x.state === "clean" ? t("No program found") : x.state === "programs" ? t("Comes with a program: {list}", { list: x.programs.map((p) => p.file).join(", ") }) : x.state === "gone" ? t("This version is no longer offered") : x.state === "failed" ? tr(x.why) : t("Can only be checked once downloaded")}`}
@@ -364,6 +395,7 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
               </label>
             )}
             <p className="soft">{id ? t("Everyone who opens or installs this modpack gets this version from now on.") : t("Everyone with Palm can see and install it. No mod files are uploaded: each mod still comes from its author.")}</p>
+            <p className="soft">点击下一步会把模组包保存为投稿 JSON，并打开作者「孤独的狼」的 GitHub Issue 页面；在 Issue 中提交（必要时把 JSON 拖进附件区），作者合并进仓库 docs/modpacks 后所有玩家都能在模组包预览中看到。</p>
           </>
         )}
         {(tried || step === 3) &&
@@ -379,7 +411,7 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
             </Button>
           )}
           <Button kind="main" busy={busy} disabled={step === 3 && missing.length > 0} icon={step === 3 ? <Send size={15} /> : <ArrowRight size={15} />} onClick={next}>
-            {step < 3 ? t("Next") : id ? t("Publish the new version") : t("Publish")}
+            {step < 3 ? t("Next") : "上传到 GTA6ModManager 仓库"}
           </Button>
         </div>
       </section>
@@ -396,12 +428,65 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
           onClose={() => setAdding(null)}
         />
       )}
+      {submitted && (
+        <Modal
+          wide
+          glass
+          title="投稿模组包到 GTA6ModManager 仓库"
+          onClose={() => {
+            localStorage.removeItem(key);
+            onDone(submitted.id);
+          }}
+          foot={
+            <>
+              <Button
+                icon={<Check size={15} />}
+                onClick={() => {
+                  void navigator.clipboard?.writeText(submitted.json).then(() => s.toast("已复制投稿 JSON"), () => {});
+                }}
+              >
+                复制 JSON
+              </Button>
+              <Button icon={<Layers size={15} />} onClick={() => void api.reveal(submitted.path)}>
+                打开文件位置
+              </Button>
+              <Button icon={<Send size={15} />} onClick={() => void api.openUrl(submitted.url)}>
+                重新打开 GitHub 投稿页
+              </Button>
+              <Button
+                kind="main"
+                onClick={() => {
+                  localStorage.removeItem(key);
+                  onDone(submitted.id);
+                }}
+              >
+                完成
+              </Button>
+            </>
+          }
+        >
+          <p>
+            已生成投稿文件：<code className="path">{submitted.path}</code>
+          </p>
+          <p className="soft">
+            已在浏览器打开作者「孤独的狼」的 GitHub Issue 页面。请登录 GitHub 并点击 <b>Submit new issue</b> 提交；如果内容太长没有自动附上 JSON，请点「打开文件位置」把
+            <code> {submitted.id}.json </code>拖进 Issue 的附件区上传。作者合并进仓库后，所有玩家都能在模组包预览里看到。
+            <br />
+            正文 JSON 不超过链接长度时会自动提交并被 GitHub Actions 收录进仓库的 <code>docs/modpacks/user-packs/</code>。
+          </p>
+          <label className="field">
+            投稿 JSON
+            <textarea rows={8} readOnly value={submitted.json} onFocus={(e) => e.currentTarget.select()} />
+          </label>
+        </Modal>
+      )}
     </>
   );
 }
 
 /** Mods others can get too: those in Discover, and installed ones that came from there. */
 function Picker({ taken, instead, onPick, onClose }: { taken: PackMod[]; instead?: PackMod; onPick: (m: ModInfo) => void; onClose: () => void }) {
+  useModTextTick();
   const s = useStore();
   const [q, setQ] = useState("");
   const all = useMemo(() => {
@@ -409,7 +494,7 @@ function Picker({ taken, instead, onPick, onClose }: { taken: PackMod[]; instead
     return [...new Map([...mine, ...(s.catalogue?.mods ?? [])].map((m) => [m.uid, m])).values()];
   }, [s.installed, s.catalogue]);
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = all.filter((m) => words.every((x) => `${m.name} ${m.author}`.toLowerCase().includes(x)));
+  const hits = all.filter((m) => words.every((x) => `${m.name} ${m.author} ${named(m)}`.toLowerCase().includes(x)));
   return (
     <Modal wide title={instead ? t("Replace {name}", { name: instead.name }) : t("Add mods")} onClose={onClose} foot={<Button onClick={onClose}>{t("Done")}</Button>}>
       <label className="search">
@@ -423,10 +508,10 @@ function Picker({ taken, instead, onPick, onClose }: { taken: PackMod[]; instead
             <li key={m.uid}>
               <Art mod={m} size="row" />
               <div>
-                <b>{m.name}</b>
+                <b>{named(m)}</b>
                 <small>{t("by {author}", { author: m.author || t("unknown") })}</small>
               </div>
-              <Button icon={has ? <Check size={14} /> : <Plus size={14} />} disabled={has || taken.length >= MOST + (instead ? 1 : 0)} aria-label={t("Add {name}", { name: m.name })} onClick={() => onPick(m)}>
+              <Button icon={has ? <Check size={14} /> : <Plus size={14} />} disabled={has || taken.length >= MOST + (instead ? 1 : 0)} aria-label={t("Add {name}", { name: named(m) })} onClick={() => onPick(m)}>
                 {has ? t("Added") : instead ? t("Choose") : t("Add")}
               </Button>
             </li>

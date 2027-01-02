@@ -40,6 +40,7 @@ import { Inbox, InboxGuide } from "./pages/Inbox";
 import { Preflight } from "./Preflight";
 import { AiChat } from "./pages/AiChat";
 import { note, reported, setReported } from "./problems";
+import { reportIssueUrl } from "./repo";
 
 // The look chosen last time, so the start screen has it before the settings are read.
 const LOOK = "palm.look";
@@ -400,12 +401,16 @@ export function App() {
         setStage("ready");
         void api.reportState().then(({ crash }) => {
           if (!crash || reported(b.version, crash)) return;
-          // The user agreed to that. If it cannot be sent now, it waits like any other report.
+          // The user agreed to that: save the report locally and open a pre-filled GitHub Issue on OUR repository.
           if (b.settings.crashReports)
             void api
-              .reportMake({ ...crashDraft("Palm crashed"), error: crash }, [])
-              .then(api.reportSend)
-              .then(() => setReported(b.version, crash), () => {});
+              .reportMake({ ...crashDraft("GTA6 模组管理器崩溃了"), error: crash }, [])
+              .then(async (made) => {
+                await api.reportSend(made);
+                setReported(b.version, crash);
+                await api.openUrl(reportIssueUrl(made));
+              })
+              .catch(() => {});
           else toast(t("Palm ran into an error last time."), true, undefined, { category: "crash", error: crash });
         }, () => {});
         if (b.settings.startupNotice) setLegal(true);

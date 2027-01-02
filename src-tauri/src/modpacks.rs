@@ -3,6 +3,7 @@
 //! so Palm finds, downloads and checks each mod by itself, and looks for programs before anything is installed.
 
 use std::{
+    fs,
     path::{Path, PathBuf},
     sync::LazyLock,
     time::Duration,
@@ -194,14 +195,22 @@ fn id_ok(id: &str) -> Result<()> {
 
 async fn fetch(s: &App, id: &str) -> Result<Pack> {
     id_ok(id)?;
-    match ask(s, reqwest::Method::GET, &format!("packs/{id}"), None, None).await {
-        Ok(p) => Ok(p),
-        Err(e) if unreachable(&e) => match s.net.json::<Pack>(&format!("{SNAPSHOT}/packs/{id}.json"), 600, false).await {
-            Ok((p, _)) => Ok(p),
-            Err(_) => Err(e),
-        },
-        Err(e) => Err(e),
+    // 1) Our own repository snapshot is the default source for modpack previews.
+    if let Ok((p, _)) = s.net.json::<Pack>(&format!("{SNAPSHOT}/packs/{id}.json"), 600, false).await {
+        return Ok(p);
     }
+    // 1b) Player-submitted modpacks merged into our repository's own directory.
+    if let Ok((p, _)) = s.net.json::<Pack>(&format!("{SNAPSHOT}/user-packs/{id}.json"), 600, false).await {
+        return Ok(p);
+    }
+    // 2) A pack this PC submitted locally (not merged into docs/modpacks yet).
+    if let Ok(text) = std::fs::read_to_string(submissions(&s).join(format!("{id}.json"))) {
+        if let Ok(p) = serde_json::from_str::<Pack>(&text) {
+            return Ok(p);
+        }
+    }
+    // 3) Legacy live server only as a last resort.
+    ask(s, reqwest::Method::GET, &format!("packs/{id}"), None, None).await
 }
 
 /// The server did not answer at all (or answered with a server error): a mirrored copy may stand in for it.
@@ -219,11 +228,21 @@ struct Snapshot {
 /// Filter, sort and page the mirrored pack list the same way modpacks/worker.js does.
 async fn snapshot_list(s: &App, q: &str, runner: &str, intensity: &str, sort: &str, page: u32) -> Result<Page> {
     let (snap, _) = s.net.json::<Snapshot>(&format!("{SNAPSHOT}/packs.json"), 600, false).await?;
+    // Player submissions live beside the community snapshot in our repository. They are optional:
+    // a missing or old user-packs.json never breaks the community list.
+    let own = s.net.json::<Snapshot>(&format!("{SNAPSHOT}/user-packs.json"), 600, false).await.map(|x| x.0.packs).unwrap_or_default();
     let runners = ["Vodka", "Shadder", "LMB", "Suspect", "Vodka Continued", "Tequila"];
     let intensities = ["light", "moderate", "heavy", "very-heavy"];
     let words: Vec<String> = q.split_whitespace().map(|w| w.to_lowercase()).collect();
-    let mut packs: Vec<Pack> = snap
-        .packs
+    // Newer submissions win over a community pack with the same id, then the rest of the snapshot follows.
+    let mut merged: Vec<Pack> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for p in own.into_iter().chain(snap.packs.into_iter()) {
+        if seen.insert(p.id.clone()) {
+            merged.push(p);
+        }
+    }
+    let mut packs: Vec<Pack> = merged
         .into_iter()
         .filter(|p| {
             let fits_runner = if runners.contains(&runner) {
@@ -604,27 +623,51 @@ async fn scan(s: &App, uid: &str, version: Option<&str>) -> Result<Scan> {
 
 #[tauri::command]
 pub async fn packs_list(s: Tauri<'_, App>, q: String, runner: String, intensity: String, sort: String, page: u32) -> Res<Page> {
-    let mut u = reqwest::Url::parse("https://x/").map_err(|e| e.to_string())?;
-    u.query_pairs_mut().extend_pairs([("q", &*q), ("runner", &*runner), ("intensity", &*intensity), ("sort", &*sort), ("page", &*page.to_string())]);
-    let query = u.query().unwrap_or_default().to_string();
-    match ask::<Page>(&s, reqwest::Method::GET, &format!("packs?{query}"), None, None).await {
+    // The default preview source is our own GitHub repository snapshot, never the original Palm server.
+    match snapshot_list(&s, &q, &runner, &intensity, &sort, page).await {
         Ok(p) => Ok(p),
-        Err(e) => match snapshot_list(&s, &q, &runner, &intensity, &sort, page).await {
+        Err(e) => match ask::<Page>(&s, reqwest::Method::GET, &format!("packs?q={}&runner={}&intensity={}&sort={}&page={}", q, runner, intensity, sort, page), None, None).await {
             Ok(p) => Ok(p),
             Err(_) => Err(text(e)),
         },
     }
 }
 
+/// Local copies of packs the player submitted through GitHub Issues, kept so My modpacks still works offline.
+fn submissions(s: &App) -> PathBuf {
+    s.data.join("modpack-submissions")
+}
+
+/// A player's modpack draft -> JSON file on this PC, ready to attach to the GitHub submission Issue.
+#[tauri::command]
+pub fn pack_submit(s: Tauri<'_, App>, pack: Value) -> Res<PathBuf> {
+    let id = pack.get("id").and_then(Value::as_str).unwrap_or_default();
+    id_ok(id).map_err(|e| e.to_string())?;
+    let dir = submissions(&s);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{id}.json"));
+    fs::write(&path, serde_json::to_string_pretty(&pack).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
 #[tauri::command]
 pub async fn packs_mine(s: Tauri<'_, App>) -> Res<Mine> {
-    let v = vault(&s);
-    let Some(a) = v.read() else { return Ok(Mine::default()) };
-    let got: Mine = ask(&s, reqwest::Method::GET, "mine", Some(&a.token), None).await.map_err(text)?;
-    if !got.name.is_empty() && got.name != a.login {
-        v.write(&Auth { login: got.name.clone(), token: a.token }).map_err(text)?;
+    // Our own repository flow has no creator server: list the packs submitted from this PC instead.
+    let mut packs = Vec::new();
+    if let Ok(entries) = fs::read_dir(submissions(&s)) {
+        for entry in entries.flatten() {
+            if entry.path().extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(entry.path()) {
+                if let Ok(p) = serde_json::from_str::<Pack>(&text) {
+                    packs.push(p);
+                }
+            }
+        }
     }
-    Ok(got)
+    packs.sort_by(|a, b| b.updated.cmp(&a.updated));
+    Ok(Mine { name: String::new(), packs })
 }
 
 #[tauri::command]

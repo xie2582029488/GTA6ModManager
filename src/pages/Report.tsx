@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Copy, ExternalLink, FolderOpen, Save, Send, ShieldCheck } from "lucide-react";
 import { api, type Draft, type Made, type Reports, type Sent } from "../api";
 import { Button, Modal } from "../ui";
+import { reportIssueUrl, ISSUES_URL } from "../repo";
 import { setReported, windowLog } from "../problems";
 import { en, t, tr } from "../i18n";
 
@@ -74,11 +75,11 @@ export function Report({ start, repo, version, onClose }: { start: Partial<Draft
       <Modal title={t("Report a problem")} onClose={onClose} glass foot={<Button kind="main" onClick={onClose}>{t("Done")}</Button>}>
         <div className="report-done" ref={top} tabIndex={-1}>
           <Check size={34} aria-hidden />
-          <h3>{t("Thank you. Your report was sent.")}</h3>
+          <h3>已在浏览器打开 GitHub 反馈页面</h3>
           <p>
-            {t("Its number is")} <b className="log">{sent.id}</b>
+            反馈编号 <b className="log">{sent.id}</b>
           </p>
-          <p className="soft">{t("An answer appears in Inbox, in the side bar.")}</p>
+          <p className="soft">请在打开的 GitHub 页面登录并点击 <b>Submit new issue</b> 把报告提交给作者「孤独的狼」。本机也已保存一份报告备份。</p>
           <Button icon={<Copy size={15} />} onClick={() => void navigator.clipboard.writeText(sent.id)}>
             {t("Copy")}
           </Button>
@@ -110,9 +111,14 @@ export function Report({ start, repo, version, onClose }: { start: Partial<Draft
                 busy={busy}
                 onClick={() =>
                   void run(async () => {
-                    const done = await api.reportSend(chosen());
+                    const report = chosen();
+                    // Save the zip first so the user can attach it, then open a pre-filled issue on OUR repository.
+                    const zip = await api.reportSave(report).catch(() => "");
+                    if (zip) setSaved(zip);
+                    const done = await api.reportSend(report);
                     setReported(version, start.error ?? "");
                     setSent(done);
+                    await api.openUrl(reportIssueUrl(report, zip || undefined));
                   })
                 }
               >
@@ -127,7 +133,7 @@ export function Report({ start, repo, version, onClose }: { start: Partial<Draft
             <ShieldCheck size={20} aria-hidden />
             <span>
               {t("This is everything the report holds. Palm took out the passwords, keys, cookies, email addresses and user names it recognised.")}
-              {state?.ready && ` ${t("Nothing is sent until you press Send report.")}`}
+              {" 点击「发送报告」后会把内容预填到作者「孤独的狼」的 GitHub Issue 页面，并保存一份 zip；确认后点 Submit new issue 才会真正提交。"}
             </span>
           </p>
           {state && !state.ready && <p className="soft">{t("This Palm cannot send reports yet. Save the report as a file and add it to a new issue on Palm's GitHub page. Issues are public, so read the report first.")}</p>}
@@ -160,9 +166,9 @@ export function Report({ start, repo, version, onClose }: { start: Partial<Draft
               <Button icon={<FolderOpen size={15} />} onClick={() => void run(() => api.reveal(saved))}>
                 {t("Show file")}
               </Button>
-              {!state?.ready && repo && (
-                <Button icon={<ExternalLink size={15} />} onClick={() => void run(() => api.openUrl(`${repo}/issues`))}>
-                  {t("Palm's GitHub issues")}
+              {repo && (
+                <Button icon={<ExternalLink size={15} />} onClick={() => void run(() => api.openUrl(ISSUES_URL))}>
+                  打开 GitHub Issues
                 </Button>
               )}
             </div>
@@ -268,6 +274,9 @@ export function MyReports({ onError }: { onError: (e: string) => void }) {
         <li key={r.key}>
           <span>{r.title}</span>
           <small className="log">{r.id}</small>
+          <Button kind="quiet" onClick={() => void api.openUrl(ISSUES_URL).catch(() => {})}>
+            打开 GitHub Issues
+          </Button>
         </li>
       ))}
     </ul>

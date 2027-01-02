@@ -534,6 +534,7 @@ export const api = {
   packScan: (uid: string, version: string | null) => invoke<Scan>("pack_scan", { uid, version }),
   /** With `id`, a new version of the user's own pack, made from version `base`. */
   packPublish: (draft: PackDraft, name: string, id: string | null, base: number | null, note: string) => invoke<Pack>("pack_publish", { draft, name, id, base, note }),
+  packSubmit: (pack: unknown) => invoke<string>("pack_submit", { pack }),
   packDelete: (id: string) => invoke<void>("pack_delete", { id }),
   packDone: (id: string, name: string, version: number, added: string[], missing: string[]) => invoke<void>("pack_done", { id, name, version, added, missing }),
   packForget: (id: string) => invoke<void>("pack_forget", { id }),

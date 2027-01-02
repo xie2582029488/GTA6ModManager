@@ -22,9 +22,9 @@ export function CrashReports({ onAnswer }: { onAnswer: (yes: boolean) => void })
       }
     >
       <div className="report-step">
-        <p>{t("When the game or Palm crashes, Palm can send a report to its developer by itself. That never happens without your yes.")}</p>
-        <p>{t("It holds the crash report, the logs of Palm and VISE, your mods and runners, your Windows version, memory, Palm settings and folder paths. User names, email addresses and passwords are removed where Palm recognises them. Saves, screenshots and mod files are never sent.")}</p>
-        <p>{t("Reports go to a private inbox at Cloudflare that only Palm's developer can read, and are deleted after about 30 days. You can change your answer at any time under Settings, About Palm.")}</p>
+        <p>游戏或 GTA6 模组管理器崩溃时，可以在本机自动生成崩溃报告，并打开作者「孤独的狼」的 GitHub 仓库 Issue 页面提交（不会发给原项目 Palm）。未经过你确认，任何内容都不会提交。</p>
+        <p>报告包含崩溃记录、管理器与 VISE 日志、已装模组与启动器、Windows 版本、内存、管理器设置和文件夹路径；能识别出的用户名、邮箱和密码会被去掉。存档、截图和模组文件不会被上传。</p>
+        <p>崩溃报告提交到 GitHub Issues（{`https://github.com/xie2582029488/GTA6ModManager/issues`}），由作者「孤独的狼」查看；你可以随时在 设置 → 关于 GTA6 模组管理器 里修改选择。</p>
         <details onToggle={(e) => e.currentTarget.open && !made && void api.reportMake(crashDraft("The game crashed"), []).then(setMade, (x) => setError(String(x)))}>
           <summary>{t("Show an example report")}</summary>
           <p className="soft">{t("Made from this PC just now. It is not sent.")}</p>

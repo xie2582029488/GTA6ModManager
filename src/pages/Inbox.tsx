@@ -4,6 +4,7 @@ import { ArrowLeft, Inbox as Tray, Lock, RotateCcw, Send } from "lucide-react";
 import { ago, api, unread, type Chat, type Mail } from "../api";
 import { Button, Modal } from "../ui";
 import { en, t, tr } from "../i18n";
+import { ISSUES_URL } from "../repo";
 
 const STATUS: Record<string, string> = {
   new: en("Received"),
@@ -16,7 +17,7 @@ const STATUS: Record<string, string> = {
 };
 /** The developer ended it: still there to read, but the user can only ask to open it again. */
 const over = (c?: Chat) => !!c && ["resolved", "fixed", "unresolved", "closed"].includes(c.status);
-const status = (c: Chat) => (["resolved", "fixed"].includes(c.status) && c.fixedIn ? t("Fixed in Palm {version}", { version: c.fixedIn }) : t(STATUS[c.status] ?? c.status));
+const status = (c: Chat) => (["resolved", "fixed"].includes(c.status) && c.fixedIn ? `修复于 ${c.fixedIn}` : t(STATUS[c.status] ?? c.status));
 
 /** Once, for who sent something before Palm had an inbox: points at its button in the side bar. */
 export function InboxGuide({ onOpen, onClose }: { onOpen: () => void; onClose: () => void }) {
@@ -45,8 +46,8 @@ export function InboxGuide({ onOpen, onClose }: { onOpen: () => void; onClose: (
       {at && <div className="guide-hole" style={{ left: at.left - 4, top: at.top - 4, width: at.width + 8, height: at.height + 8 }} />}
       {/* Beside the button, its lower edge level with it: the button sits low in the side bar. */}
       <div className="guide-tip" style={at ? { left: at.right + 18, bottom: Math.max(12, innerHeight - at.bottom - 8) } : undefined}>
-        <h2 id="guide-title">{t("Your reports have an inbox now")}</h2>
-        <p>{t("You sent a report or an idea before. Here you see how it stands, read answers from Palm's developer, and write back.")}</p>
+        <h2 id="guide-title">反馈入口已升级为 GitHub Issues</h2>
+        <p>现在可以在侧栏「反馈记录」里查看本机提交过的报告和想法；新的建议、问题与崩溃报告会提交到作者「孤独的狼」的 GitHub 仓库 Issues，回复也在 GitHub 查看。</p>
         <div className="row end">
           <Button onClick={onClose}>{t("Got it")}</Button>
           <Button kind="main" icon={<Tray size={15} />} onClick={onOpen}>
@@ -90,6 +91,7 @@ export function Inbox({ mail, guide, onMail, reload, onClose }: { mail: Mail; /*
   }, [open, waiting, last, onMail]);
 
   const send = async () => {
+    if (!chat) return;
     setBusy(true);
     setError("");
     try {
@@ -112,27 +114,32 @@ export function Inbox({ mail, guide, onMail, reload, onClose }: { mail: Mail; /*
         title={sent.title}
         onClose={onClose}
         locked={busy}
-        dirty={writes && !!text.trim()}
+        dirty={!!chat && writes && !!text.trim()}
         foot={
           <>
-            <Button icon={<ArrowLeft size={15} />} disabled={busy || (writes && !!text.trim())} onClick={() => (setOpen(null), setText(""), setAsking(false), setError(""))}>
+            <Button icon={<ArrowLeft size={15} />} disabled={busy || (!!chat && writes && !!text.trim())} onClick={() => (setOpen(null), setText(""), setAsking(false), setError(""))}>
               {t("Back")}
             </Button>
-            {ended && writes && (
-              <Button disabled={busy} onClick={() => (setAsking(false), setText(""), setError(""))}>
-                {t("Cancel")}
-              </Button>
-            )}
-            {writes ? (
-              <Button kind="main" icon={<Send size={15} />} busy={busy} disabled={!chat || !text.trim()} onClick={() => void send()}>
-                {ended ? t("Send request") : t("Send")}
-              </Button>
-            ) : (
-              !chat!.reopen && (
-                <Button icon={<RotateCcw size={15} />} onClick={() => setAsking(true)}>
-                  {t("Ask to reopen")}
+            {chat ? (
+              ended && writes ? (
+                <Button disabled={busy} onClick={() => (setAsking(false), setText(""), setError(""))}>
+                  {t("Cancel")}
                 </Button>
+              ) : writes ? (
+                <Button kind="main" icon={<Send size={15} />} busy={busy} disabled={!text.trim()} onClick={() => void send()}>
+                  {ended ? t("Send request") : t("Send")}
+                </Button>
+              ) : (
+                !chat.reopen && (
+                  <Button icon={<RotateCcw size={15} />} onClick={() => setAsking(true)}>
+                    {t("Ask to reopen")}
+                  </Button>
+                )
               )
+            ) : (
+              <Button kind="main" icon={<Send size={15} />} onClick={() => void api.openUrl(ISSUES_URL)}>
+                打开 GitHub Issues 查看/回复
+              </Button>
             )}
           </>
         }
@@ -142,36 +149,45 @@ export function Inbox({ mail, guide, onMail, reload, onClose }: { mail: Mail; /*
           {chat && ` · ${status(chat)}`}
         </p>
         {offline}
-        <ul className="chat" aria-live="polite" aria-label={t("Messages")}>
-          {chat?.messages.map((m) => (
-            <li key={m.n} className={m.dev ? "" : "own"}>
-              <p>{m.text}</p>
-              <small>
-                {m.dev ? t("Palm's developer") : t("You")} · {m.reopen && `${t("Asked to reopen")} · `}
-                {ago(m.at)}
-                {!m.dev && ` · ${m.seen ? t("Read") : t("Not read yet")}`}
-              </small>
-            </li>
-          ))}
-        </ul>
-        {chat && !ended && !chat.messages.length && <p className="soft">{t("No answer yet. It will appear here.")}</p>}
+        {!chat ? (
+          <p className="report-safe">
+            <Tray size={20} aria-hidden />
+            <span>这条反馈已改为提交到作者「孤独的狼」的 GitHub 仓库（{ISSUES_URL}）。请前往 GitHub Issues 查看回复或继续补充；侧栏只保留本机提交记录。</span>
+          </p>
+        ) : (
+          <>
+            <ul className="chat" aria-live="polite" aria-label={t("Messages")}>
+              {chat.messages.map((m) => (
+                <li key={m.n} className={m.dev ? "" : "own"}>
+                  <p>{m.text}</p>
+                  <small>
+                    {m.dev ? "作者（孤独的狼）" : t("You")} · {m.reopen && `${t("Asked to reopen")} · `}
+                    {ago(m.at)}
+                    {!m.dev && ` · ${m.seen ? t("Read") : t("Not read yet")}`}
+                  </small>
+                </li>
+              ))}
+            </ul>
+            {!ended && !chat.messages.length && <p className="soft">{t("No answer yet. It will appear here.")}</p>}
+          </>
+        )}
         <div ref={end} />
-        {ended && (
+        {chat && ended && (
           <p className="report-safe">
             <Lock size={20} aria-hidden />
             <span>
-              <b>{status(chat!)}</b>
+              <b>{status(chat)}</b>
               <br />
-              {chat!.reopen
+              {chat.reopen
                 ? t("You asked to reopen this report. The answer will appear here.")
                 : t("This report is closed. You can still read it here. If the problem is not solved, ask to reopen it.")}
             </span>
           </p>
         )}
-        {writes && (
+        {chat && writes && (
           <label className="field">
             {ended ? t("Why should it be reopened?") : t("Your message")}
-            <textarea key={String(ended)} autoFocus={ended} data-focus rows={3} maxLength={2000} value={text} disabled={busy || !chat} onChange={(e) => setText(e.target.value)} />
+            <textarea key={String(ended)} autoFocus={ended} data-focus rows={3} maxLength={2000} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
           </label>
         )}
         {error && <p className="bad-text" role="alert">{tr(error)}</p>}
@@ -183,12 +199,17 @@ export function Inbox({ mail, guide, onMail, reload, onClose }: { mail: Mail; /*
       {guide ? (
         <p className="report-safe">
           <Tray size={20} aria-hidden />
-          <span>{t("Choose a report to read the answers and write back. A number on Inbox in the side bar means there is a new answer.")}</span>
+          <span>选择一条记录查看详情；新的反馈请前往 GitHub Issues 提交和跟进回复。</span>
         </p>
       ) : (
-        <p className="soft">{t("Your reports and ideas, and the answers to them.")}</p>
+        <p className="soft">这里显示本机提交过的反馈记录；反馈会提交到作者「孤独的狼」的 GitHub 仓库 Issues，回复也在 GitHub 查看。</p>
       )}
       {offline}
+      <div className="row">
+        <Button kind="main" icon={<Send size={15} />} onClick={() => void api.openUrl(ISSUES_URL)}>
+          打开 GitHub Issues
+        </Button>
+      </div>
       <ul className="mail">
         {mail.sent.map((r) => {
           const c = mail.chats.find((x) => x.key === r.key);
@@ -210,6 +231,7 @@ export function Inbox({ mail, guide, onMail, reload, onClose }: { mail: Mail; /*
           );
         })}
       </ul>
+      {!mail.sent.length && <p className="soft">还没有本机反馈记录。</p>}
     </Modal>
   );
 }

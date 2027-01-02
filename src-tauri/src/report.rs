@@ -23,8 +23,8 @@ use crate::{
     downloads, fsx, runner, saves,
 };
 
-/// The address of Palm's report inbox (`reports/` in the repository). Empty until one is running:
-/// Palm then offers to save the report as a file instead. An address is no secret, and no key belongs here.
+/// Reports now go to the fork author's GitHub Issues (https://github.com/xie2582029488/GTA6ModManager/issues).
+/// The old Palm inbox address is no longer used by the app; it stays only for the format tests below.
 const INBOX: &str = "https://palm-reports.palm-mods.workers.dev";
 
 /// PALM_REPORTS_URL points a debug build at an inbox on this PC.
@@ -374,7 +374,25 @@ fn brief(m: &Made, id: &str) -> Sent {
     Sent { key: m.draft.key.clone(), id: id.into(), at: chrono::Utc::now().to_rfc3339(), title: m.draft.title.clone(), version: m.version.clone(), fingerprint: m.fingerprint.clone() }
 }
 
+/// The fork's own report channel: save a local record and hand the user off to GitHub Issues.
+/// Nothing is ever POSTed to the original Palm server any more.
+fn local_send(s: &App, m: &Made) -> Result<Sent> {
+    let short = &m.draft.key[..8.min(m.draft.key.len())];
+    let done = brief(m, &format!("GH-{}", short.to_ascii_uppercase()));
+    let dir = s.data.join("reports").join("local");
+    fs::create_dir_all(&dir)?;
+    fsx::write_json(&dir.join(format!("{}.json", m.draft.key)), m)?;
+    let mut all = sent(&s.data);
+    all.retain(|x| x.key != done.key);
+    all.insert(0, done.clone());
+    all.truncate(50);
+    fsx::write_json(&s.data.join("reports.json"), &all)?;
+    say(&s.data, &format!("Saved report {} for GitHub Issues", done.id));
+    Ok(done)
+}
+
 /// Kept on disk until the inbox has it, so nothing is lost without a connection.
+#[cfg_attr(not(test), allow(dead_code))]
 async fn deliver(s: &App, url: &str, m: &Made) -> Result<Sent> {
     ensure!(!url.is_empty(), "This Palm has no report inbox. Save the report as a file instead.");
     let file = outbox(&s.data, &m.draft.key)?;
@@ -468,24 +486,26 @@ fn crash_error(text: &str) -> String {
 
 pub async fn send_crash(s: &App) {
     match crash_report(s) {
-        // Without a connection it waits like any other report.
-        Ok(Some(m)) => drop(deliver(s, &inbox(), &m).await),
+        // Stored locally and listed in the app; the user can send it to GitHub from Settings → About.
+        Ok(Some(m)) => { let _ = local_send(s, &m); }
         Ok(None) => {}
         Err(e) => say(&s.data, &format!("No crash report could be made: {e:#}")),
     }
 }
 
-/// Send what waits. The user already said yes to each of these.
+/// Old reports waiting for the retired Palm inbox: keep them locally as GitHub drafts and never POST to the original server.
 pub async fn send_waiting(s: &App) -> usize {
-    let url = inbox();
     let mut left = 0;
-    for m in if url.is_empty() { vec![] } else { waiting(&s.data) } {
-        // The user has taken back the yes since.
+    for m in waiting(&s.data) {
         if m.draft.category == AUTO && s.settings_now().crash_reports != Some(true) {
             let _ = outbox(&s.data, &m.draft.key).map(fs::remove_file);
             continue;
         }
-        left += usize::from(deliver(s, &url, &m).await.is_err());
+        if local_send(s, &m).is_err() {
+            left += 1;
+        } else {
+            let _ = outbox(&s.data, &m.draft.key).map(fs::remove_file);
+        }
     }
     left
 }
@@ -532,7 +552,7 @@ pub fn crashed(data: &Path) -> Option<String> {
 
 #[tauri::command(async)]
 pub fn report_state(s: Tauri<App>) -> Reports {
-    Reports { ready: !inbox().is_empty(), sent: sent(&s.data), waiting: waiting(&s.data).iter().map(|m| brief(m, "")).collect(), crash: lock(&s.crashed).take() }
+    Reports { ready: true, sent: sent(&s.data), waiting: waiting(&s.data).iter().map(|m| brief(m, "")).collect(), crash: lock(&s.crashed).take() }
 }
 
 #[tauri::command(async)]
@@ -542,28 +562,28 @@ pub fn report_make(s: Tauri<App>, draft: Draft, window: Vec<String>) -> Made {
 
 #[tauri::command]
 pub async fn report_send(s: Tauri<'_, App>, report: Made) -> Res<Sent> {
-    deliver(&s, &inbox(), &tidy(report)).await.map_err(text)
+    local_send(&s, &tidy(report)).map_err(text)
 }
 
 #[tauri::command]
 pub async fn report_mail(s: Tauri<'_, App>) -> Res<Mail> {
-    Ok(mail(&s, &inbox()).await)
+    Ok(Mail { sent: sent(&s.data), chats: vec![], error: None })
 }
 
 #[tauri::command]
-pub async fn report_answer(s: Tauri<'_, App>, key: String, text: String) -> Res<Chat> {
-    chat(&s, "/send", json!({"key": key, "text": cut(&clean(&text), 2000)})).await.map_err(app::text)
+pub async fn report_answer(_s: Tauri<'_, App>, _key: String, _text: String) -> Res<Chat> {
+    Err("反馈现通过 GitHub Issues 处理，请到 GitHub 仓库查看或回复。".into())
 }
 
 /// Ask to open a closed report again. The reason becomes a message about it.
 #[tauri::command]
-pub async fn report_reopen(s: Tauri<'_, App>, key: String, text: String) -> Res<Chat> {
-    chat(&s, "/reopen", json!({"key": key, "text": cut(&clean(&text), 2000)})).await.map_err(app::text)
+pub async fn report_reopen(_s: Tauri<'_, App>, _key: String, _text: String) -> Res<Chat> {
+    Err("反馈现通过 GitHub Issues 处理，请到 GitHub 仓库查看或回复。".into())
 }
 
 #[tauri::command]
-pub async fn report_seen(s: Tauri<'_, App>, key: String, upto: u64) -> Res<Chat> {
-    chat(&s, "/seen", json!({"key": key, "upto": upto})).await.map_err(app::text)
+pub async fn report_seen(_s: Tauri<'_, App>, _key: String, _upto: u64) -> Res<Chat> {
+    Err("反馈现通过 GitHub Issues 处理，请到 GitHub 仓库查看或回复。".into())
 }
 
 #[tauri::command]
@@ -585,7 +605,7 @@ pub fn report_save(s: Tauri<App>, report: Made) -> Res<PathBuf> {
 
 fn save(data: &Path, m: &Made) -> Result<PathBuf> {
     outbox(data, &m.draft.key)?;
-    let path = data.join("reports").join(format!("palm-report-{}.zip", &m.draft.key[..8]));
+    let path = data.join("reports").join(format!("GTA6ModManager-report-{}.zip", &m.draft.key[..8]));
     fs::create_dir_all(data.join("reports"))?;
     let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
     for (name, text) in &m.files {
