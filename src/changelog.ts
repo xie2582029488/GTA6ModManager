@@ -5,6 +5,16 @@ export type Change = { version: string; date: string; notes: string };
 /** Newest first. `version` matches the build's version so the running version is shown first. */
 export const CHANGELOG: Change[] = [
   {
+    version: "2.0.2",
+    date: "2027-01-02",
+    notes: `**「仅限游戏内」按键恢复不可修改 · 2.0.2**
+
+> 版本号：本轮 +1 项修复/调整（共 1 项），0.1.0 起累计 97 项 → **2.0.2**。
+
+- 按要求回退「仅限游戏内」按键的修改能力：标记为「仅限游戏内」的按键（包括来自模组说明文字的按键，以及保存在脚本 .data/*.json 配置里的按键）恢复为不可修改：铅笔按钮禁用、键盘长按拖动不可改键，并提示请到游戏内模组自己的菜单中修改。
+- 其余可写配置的按键不受影响：启动器按键、VISE 设置页按键、Hook 按键与可写 INI/JSON 设置项仍可按原有方式修改。`,
+  },
+  {
     version: "2.0.1",
     date: "2027-01-02",
     notes: `**多人联机 · 模组游戏内翻译 · 按键说明翻译与改键生效 · 2.0.1**

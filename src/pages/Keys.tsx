@@ -197,10 +197,10 @@ function KeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClose: ()
 const ofHook = (m: ModKeys, k: KeyUse) => m.uid === VICEHOOK && k.origin === "loader" && k.action !== "ViceMenu";
 /** Saved by a mod's script, not a line in a settings file. */
 const ofScript = (k: KeyUse) => k.origin === "settings" && !!k.path?.toLowerCase().endsWith(".json");
-const why = (k: KeyUse) => (ofScript(k) ? "可直接写入脚本保存的按键配置（重启游戏后生效）" : k.origin === "loader" ? t("Switch it at the loader under Your mods") : k.origin === "text" ? "该按键仅见于模组说明，模组没有可写入的按键配置，管理器无法改变游戏内按键" : k.origin === "runner" ? "点击铅笔修改启动器按键" : t("This key is built into the runner and cannot be changed"));
+const why = (k: KeyUse) => (ofScript(k) ? "该按键标记为「仅限游戏内」，由脚本保存在游戏内模组菜单中修改，管理器不提供修改" : k.origin === "loader" ? t("Switch it at the loader under Your mods") : k.origin === "text" ? "该按键仅见于模组说明，无法在管理器中修改；如需修改请在游戏内模组自己的菜单中操作" : k.origin === "runner" ? "点击铅笔修改启动器按键" : t("This key is built into the runner and cannot be changed"));
 /** The runner's keys are the game's own controls; they are not switched off here. */
 const canSwitch = (m: ModKeys, k: KeyUse) => k.can && !!m.record && m.uid !== "runner";
-const canEdit = (k: KeyUse, m: ModKeys) => k.editable || ofHook(m, k) || (!k.pad && (!!k.key || !!k.blank));
+const canEdit = (k: KeyUse, m: ModKeys) => !(k.origin === "text" || ofScript(k)) && (k.editable || ofHook(m, k) || (!k.pad && (!!k.key || !!k.blank)));
 
 function HookEdit({ use, onClose }: { use: KeyUse; onClose: () => void }) {
   const s = useStore();
@@ -697,7 +697,7 @@ function Keys() {
                       type="button"
                       className="icon"
                       disabled={!canEdit(k, m) || running}
-                      title={canEdit(k, m) ? (!k.editable && !ofHook(m, k) && m.uid !== "runner" ? (ofScript(k) ? "修改按键（直接写入脚本保存的配置）" : "修改管理器显示覆盖（不改变游戏内按键）") : t("Change this key")) : ofScript(k) ? why(k) : k.origin === "loader" ? t("Change this key in the menu itself") : m.uid === "runner" ? "点击铅笔修改启动器按键" : t("Palm found this key in the description, not in a settings file, so it cannot change it")}
+                      title={canEdit(k, m) ? (!k.editable && !ofHook(m, k) && m.uid !== "runner" ? "修改管理器显示覆盖（不改变游戏内按键）" : t("Change this key")) : k.origin === "text" || ofScript(k) ? why(k) : k.origin === "loader" ? t("Change this key in the menu itself") : m.uid === "runner" ? "点击铅笔修改启动器按键" : t("Palm found this key in the description, not in a settings file, so it cannot change it")}
                       aria-label={t("Change the key for {option}", { option: k.action })}
                       onClick={() => setEdit({ mod: m, use: k })}
                     >
