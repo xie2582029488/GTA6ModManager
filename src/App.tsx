@@ -53,6 +53,15 @@ try {
   // Only a colour is lost.
 }
 
+/** Whole-window zoom. Automatic shrinks the layout on small windows so controls stay fully visible. */
+const uiZoom = (setting?: string) => {
+  if (!setting || setting === "auto") {
+    return Math.max(0.65, Math.min(1, window.innerWidth / 1280, window.innerHeight / 760));
+  }
+  const n = Number(setting);
+  return (Number.isFinite(n) && n >= 50 ? n : 100) / 100;
+};
+
 /** A button on a toast. */
 /** Set once the guide to the inbox was seen, or is not needed. */
 const GUIDE = "palm.inbox.guide";
@@ -518,12 +527,17 @@ export function App() {
     if (!boot) return;
     document.documentElement.dataset.accent = boot.settings.accent;
     // Whole-window scale from Settings, Look and sound. Chromium's zoom, so every panel follows it.
-    const scale = Number(boot.settings.uiScale || 100);
-    document.documentElement.style.setProperty("zoom", String((Number.isFinite(scale) && scale >= 50 ? scale : 100) / 100));
+    const auto = !boot.settings.uiScale || boot.settings.uiScale === "auto";
+    const applyZoom = () => document.documentElement.style.setProperty("zoom", String(uiZoom(boot.settings.uiScale)));
+    applyZoom();
+    if (auto) window.addEventListener("resize", applyZoom);
     setSounds(boot.settings.sounds);
     setTranslateEngine(boot.settings.translateEngine);
     document.documentElement.dataset.still = String(boot.settings.reduceMotion);
     localStorage.setItem(LOOK, JSON.stringify({ accent: boot.settings.accent, still: String(boot.settings.reduceMotion) }));
+    return () => {
+      if (auto) window.removeEventListener("resize", applyZoom);
+    };
   }, [boot]);
 
   useLayoutEffect(() => void main.current?.scrollTo(0, scrolled.current[mod ?? page] ?? 0), [page, mod]);
@@ -947,6 +961,7 @@ export function App() {
               <Logo size={34} />
               {wide && <b>{t("Mod manager")}</b>}
             </button>
+            <div className="rail-scroll">
             {RAIL.map(([id, name, Icon]) => {
               const n = count[id];
               return (
@@ -971,6 +986,7 @@ export function App() {
               <Search size={21} />
               {wide && <span>{t("Search")}</span>}
             </button>
+            </div>
             <div className="push" />
             {palmUpdate && !updating && (
               <button type="button" className="fresh" title={t("Update to {version}", { version: palmUpdate })} aria-label={t("Update to {version}", { version: palmUpdate })} onClick={() => void updatePalm()}>

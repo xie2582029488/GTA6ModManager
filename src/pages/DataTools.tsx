@@ -10,21 +10,33 @@ export function ProfilePanel() {
   const [busy, setBusy] = useState("");
 
   const exportBundle = async () => {
-    const path = await save({ defaultPath: `gta6-profile-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: "GTA6 个人资料包", extensions: ["json"] }] });
+    let path: string | null = null;
+    try {
+      path = await save({ defaultPath: `gta6-profile-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: "GTA6 个人资料包", extensions: ["json"] }] });
+    } catch (e) {
+      s.toast(String(e), true);
+      return;
+    }
     if (!path) return;
     setBusy("export");
     await s.attempt(async () => {
-      await api.profileExport(path);
+      await api.profileExport(path!);
     }, "个人资料包已导出");
     setBusy("");
   };
 
   const importBundle = async () => {
-    const picked = await open({ multiple: false, filters: [{ name: "GTA6 个人资料包", extensions: ["json"] }] });
+    let picked: string | string[] | null = null;
+    try {
+      picked = await open({ multiple: false, filters: [{ name: "GTA6 个人资料包", extensions: ["json"] }] });
+    } catch (e) {
+      s.toast(String(e), true);
+      return;
+    }
     if (!picked || Array.isArray(picked)) return;
     setBusy("import");
     await s.attempt(async () => {
-      const r = await api.profileImport(picked);
+      const r = await api.profileImport(picked as string);
       await s.reload();
       void s.refreshCatalogue(false);
       s.toast(`导入完成：设置 ${r.settings} 项、配置档 ${r.presets} 个、术语 ${r.glossary} 条、手工译文 ${r.overrides} 条`);

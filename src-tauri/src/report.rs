@@ -597,6 +597,23 @@ pub fn report_drop(s: Tauri<App>, key: String) -> Res<()> {
     outbox(&s.data, &key).and_then(|f| Ok(fs::remove_file(f)?)).map_err(text)
 }
 
+/// Clear all local feedback records and their saved report files. Nothing on GitHub Issues is touched.
+#[tauri::command(async)]
+pub fn report_clear(s: Tauri<App>) -> Res<()> {
+    clear_local(&s.data).map_err(text)?;
+    say(&s.data, "Cleared local feedback records");
+    Ok(())
+}
+
+fn clear_local(data: &Path) -> Result<()> {
+    fsx::write_json(&data.join("reports.json"), &Vec::<Sent>::new())?;
+    let dir = data.join("reports");
+    if dir.is_dir() {
+        fs::remove_dir_all(&dir).with_context(|| format!("Cannot clear {}", dir.display()))?;
+    }
+    Ok(())
+}
+
 /// The same report as a zip on this PC, to look at or to send some other way.
 #[tauri::command(async)]
 pub fn report_save(s: Tauri<App>, report: Made) -> Res<PathBuf> {
@@ -811,5 +828,20 @@ mod tests {
             assert!(m.sent.len() == 1 && m.chats.is_empty() && m.error.is_some());
         }
         assert!(outbox(&s.data, "../../settings").is_err() && outbox(&s.data, &"/".repeat(32)).is_err());
+    }
+
+    #[test]
+    fn clearing_feedback_removes_saved_records_and_files() {
+        let t = tempfile::tempdir().unwrap();
+        let data = t.path();
+        fsx::write_json(&data.join("reports.json"), &vec![Sent { key: KEY.into(), title: "T".into(), ..Default::default() }]).unwrap();
+        fs::create_dir_all(data.join("reports/local")).unwrap();
+        fs::write(data.join("reports/local/a.json"), "{}").unwrap();
+        fs::write(data.join("reports/GTA6ModManager-report-1.zip"), "zip").unwrap();
+        clear_local(data).unwrap();
+        assert!(sent(data).is_empty());
+        assert!(!data.join("reports").exists());
+        clear_local(data).unwrap();
+        assert!(sent(data).is_empty());
     }
 }

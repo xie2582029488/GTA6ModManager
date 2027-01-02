@@ -262,6 +262,8 @@ export type Boot = {
   /** https://github.com/owner/name of the copy's source; empty when unknown. */
   repo: string;
   dataDir: string;
+  /** Default download folder: the manager's own Downloads folder. */
+  defaultDownloadDir?: string;
   runner: Runner | null;
   runnerError: string | null;
   launcher: Launcher | null;
@@ -677,6 +679,8 @@ export const api = {
   /** `must`: this Palm is too old to go on without it. `failed`: it was tried, and this is still the old Palm. */
   appUpdate: () => invoke<{ version: string; must: boolean; installed: boolean; failed: boolean } | null>("app_update"),
   installAppUpdate: () => invoke<void>("app_update_install"),
+  /** Closes the manager and removes its program files; `removeData` also deletes app data and default Downloads. */
+  uninstallApp: (removeData: boolean) => invoke<void>("uninstall_app", { removeData }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   /** What Windows Security said about the last download of this mod it blocked. */
   blocked: (uid: string) => invoke<Blocked | null>("blocked", { uid }),
@@ -718,6 +722,8 @@ export const api = {
   reportSeen: (key: string, upto: number) => invoke<Chat>("report_seen", { key, upto }),
   reportRetry: () => invoke<number>("report_retry"),
   reportDrop: (key: string) => invoke<void>("report_drop", { key }),
+  /** Clear every local feedback record and its saved report files. */
+  reportClear: () => invoke<void>("report_clear"),
   reportSave: (report: Made) => invoke<string>("report_save", { report }),
   github: () => invoke<GitHub>("github_state"),
   githubSignIn: (token: string) => invoke<GitHub>("github_sign_in", { token }),

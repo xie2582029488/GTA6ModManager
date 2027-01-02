@@ -147,10 +147,10 @@ impl Source for Vreone {
             id: VREONE,
             name: "Vre+",
             home: VREONE_HOME,
-            access: "Off until you turn it on. Vre+ publishes its Tequila mod list as one JSON file (vreone.cn/api/tequila/mods.json), with Chinese names and descriptions. The site's files are downloaded by hand: press Download on the mod's page and Palm does the rest.",
+            access: "On by default; turn it off in Settings, Mod sources if you do not want it. Vre+ publishes its Tequila mod list as one JSON file (vreone.cn/api/tequila/mods.json), with Chinese names and descriptions. The site's files are downloaded by hand: press Download on the mod's page and Palm does the rest.",
             browsable: true,
             checked: "2027-01-02T00:00:00Z",
-            optional: true,
+            optional: false,
         }
     }
     fn list<'a>(&'a self, net: &'a Net, fresh: bool) -> BoxFuture<'a, Result<Listing>> {

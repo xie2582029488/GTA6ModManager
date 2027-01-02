@@ -252,10 +252,10 @@ impl Source for Gta6ModsFr {
             id: ID,
             name: "GTA6-Mods.fr",
             home: "https://gta6-mods.fr/en/",
-            access: "Off until you turn it on. Reads the site's public mod list. Many texts are in French. Mods that another source has too are shown from there. Downloads come from the mod's own GitHub repository when its page names one. Otherwise you press Download on the page and Palm does the rest.",
+            access: "On by default; turn it off in Settings, Mod sources if you do not want it. Reads the site's public mod list. Many texts are in French. Mods that another source has too are shown from there. Downloads come from the mod's own GitHub repository when its page names one. Otherwise you press Download on the page and Palm does the rest.",
             browsable: true,
             checked: "2026-12-19T12:00:00Z",
-            optional: true,
+            optional: false,
         }
     }
     fn home<'a>(&'a self, net: &'a Net, m: &'a ModInfo) -> BoxFuture<'a, Result<Option<String>>> {

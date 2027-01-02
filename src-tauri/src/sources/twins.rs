@@ -105,8 +105,11 @@ pub fn drop(mods: &mut Vec<ModInfo>, mine: &HashSet<String>) {
                 break;
             }
             let (a, b) = (&mods[i], &mods[j]);
+            // Vre+ publishes its own Chinese-localised entries; even when they share an author and
+            // subject with an English site, they are a separate Chinese download and must stay listed.
+            let localised = |m: &ModInfo| m.source == super::jsonlist::VREONE;
             // Two repositories are two mods, whatever they are called.
-            if gone[j].is_some() || mine.contains(&a.uid) && mine.contains(&b.uid) || direct(a) && direct(b) || !(same_author(&read[i].1, &read[j].1) || imported(i, j) || imported(j, i)) {
+            if gone[j].is_some() || mine.contains(&a.uid) && mine.contains(&b.uid) || direct(a) && direct(b) || localised(a) || localised(b) || !(same_author(&read[i].1, &read[j].1) || imported(i, j) || imported(j, i)) {
                 continue;
             }
             let same = if a.source == b.source { !read[i].0.whole.is_empty() && read[i].0.whole == read[j].0.whole } else { alike(&read[i].0, &read[j].0) };
@@ -169,6 +172,13 @@ mod tests {
         let mine = HashSet::from([list[1].uid.clone()]);
         drop(&mut list, &mine);
         assert_eq!(list.iter().map(|m| &m.source).collect::<Vec<_>>(), ["gta6modsfr"]);
+        // Vre+ carries Chinese-localised copies; the English original must not hide them.
+        let mut list = vec![
+            m("portwatch", "Menu FPS Unlocker", "davidbelesp", "davidbelesp/menu"),
+            ModInfo { uid: "vreone:up1098".into(), source: "vreone".into(), name: "暂停菜单与地图解帧｜Menu FPS Unlocker".into(), author: "davidbelesp".into(), ..Default::default() },
+        ];
+        drop(&mut list, &HashSet::new());
+        assert_eq!(list.iter().map(|m| m.uid.as_str()).collect::<Vec<_>>(), ["portwatch:Menu FPS Unlocker", "vreone:up1098"]);
         for (a, b) in [
             (m("gta6modsfr", "Ragdoll", "GhuttaGlo", ""), m("libertycity", "Simple Ragdoll — Mid-Air Ragdoll", "markozph", "")),
             (m("portwatch", "Kerosene", "ACDevkit", "ACDevkit/Kerosene"), m("github", "Kerosene Installer", "ACDevkit", "ACDevkit/Kerosene-Installer")),

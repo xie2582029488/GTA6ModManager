@@ -120,6 +120,14 @@ pub struct Listing {
     pub stale: Option<String>,
 }
 
+/// A small, recent catalogue shipped with the app. It is shown when no source can be read yet
+/// (first start on a slow or restricted network), so the market is never an empty page.
+static SEED_CATALOGUE: LazyLock<Vec<ModInfo>> = LazyLock::new(|| serde_json::from_str(include_str!("../../assets/catalogue.seed.json")).unwrap_or_default());
+
+pub fn seed_catalogue() -> Vec<ModInfo> {
+    SEED_CATALOGUE.clone()
+}
+
 pub trait Source: Send + Sync {
     fn info(&self) -> SourceInfo;
     fn list<'a>(&'a self, net: &'a Net, fresh: bool) -> BoxFuture<'a, Result<Listing>>;
@@ -309,6 +317,13 @@ mod tests {
         let mut m = ModInfo { category: category.into(), name: name.into(), ..Default::default() };
         genre(&mut m);
         m.category
+    }
+
+    #[test]
+    fn the_built_in_catalogue_is_readable() {
+        let seed = seed_catalogue();
+        assert!(seed.len() > 100, "only {} mods in the built-in list", seed.len());
+        assert!(seed.iter().all(|m| !m.uid.is_empty() && !m.name.is_empty()));
     }
 
     #[test]

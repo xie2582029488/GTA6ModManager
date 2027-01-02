@@ -341,6 +341,8 @@ export function SettingsPage() {
   const [log, setLog] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [danger, setDanger] = useState(false);
+  const [uninstallAsk, setUninstallAsk] = useState(false);
+  const [uninstallData, setUninstallData] = useState(false);
   const [busy, setBusy] = useState(false);
   /** The little form for a source the user adds: its name and the address of its JSON list. */
   const [sourceForm, setSourceForm] = useState<{ name: string; url: string } | null>(null);
@@ -456,7 +458,20 @@ export function SettingsPage() {
             )}
             <Button onClick={() => void folder(t("Choose your mods folder"), "modsDir")}>{t("Change")}</Button>
           </Line>
-          <Line name={t("Download folder")} text={<span className="path">{set.downloadDir}</span>}>
+          <Line
+            name={t("Download folder")}
+            text={
+              <>
+                <span className="path">{set.downloadDir}</span>
+                {s.boot.defaultDownloadDir && set.downloadDir !== s.boot.defaultDownloadDir && ` · ${t("Default: {path}", { path: s.boot.defaultDownloadDir })}`}
+              </>
+            }
+          >
+            {s.boot.defaultDownloadDir && set.downloadDir !== s.boot.defaultDownloadDir && (
+              <Button kind="quiet" onClick={() => void save({ downloadDir: s.boot.defaultDownloadDir! })}>
+                {t("Use default")}
+              </Button>
+            )}
             <Button onClick={() => void folder(t("Choose a download folder"), "downloadDir")}>{t("Change")}</Button>
           </Line>
           <Line name={t("Search again")} text={t("Look for your runner and your game on every drive.")}>
@@ -580,8 +595,20 @@ export function SettingsPage() {
               <option value="zh">中文</option>
             </select>
           </Line>
-          <Line name={t("Interface scale")} text={t("Makes everything in the window larger or smaller.")}>
-            <select value={set.uiScale || "100"} onChange={(e) => void save({ uiScale: e.target.value })} aria-label={t("Interface scale")}>
+          <Line
+            name={t("Interface scale")}
+            text={
+              <>
+                {t("Makes everything in the window larger or smaller.")} {t("Automatic shrinks the interface when the window is small so buttons and text are not cut off.")}
+              </>
+            }
+          >
+            <select
+              value={!set.uiScale || set.uiScale === "auto" ? "auto" : set.uiScale}
+              onChange={(e) => void save({ uiScale: e.target.value })}
+              aria-label={t("Interface scale")}
+            >
+              <option value="auto">{t("Automatic")}</option>
               {["90", "100", "110", "125", "150"].map((v) => (
                 <option key={v} value={v}>
                   {v}%
@@ -784,6 +811,14 @@ export function SettingsPage() {
               {t("Report a problem")}
             </Button>
           </Line>
+          <Line
+            name={t("Uninstall GTA6 Mod Manager")}
+            text={t("Closes the manager and removes its program files, shortcuts and start-up entry. Mods installed in the game are not touched.")}
+          >
+            <Button kind="danger" icon={<Skull size={15} />} onClick={() => setUninstallAsk(true)}>
+              {t("Uninstall")}
+            </Button>
+          </Line>
           <Line name={t("Send crash reports")} text={t("When the game or Palm crashes, Palm sends a report to its developer by itself. Off unless you said yes.")}>
             <Switch on={set.crashReports === true} label={t("Send crash reports")} onChange={(v) => void save({ crashReports: v })} />
           </Line>
@@ -843,6 +878,25 @@ export function SettingsPage() {
             <input value={sourceForm.url} spellCheck={false} onChange={(e) => setSourceForm({ ...sourceForm, url: e.target.value })} placeholder="https://example.com/mods.json" />
           </label>
           <p className="soft">{t("Nobody has reviewed a source you add yourself. Only add lists you trust: their names, texts and pictures are shown in Discover as written there.")}</p>
+        </Modal>
+      )}
+      {uninstallAsk && (
+        <Modal
+          title={t("Uninstall GTA6 Mod Manager")}
+          onClose={() => setUninstallAsk(false)}
+          foot={
+            <>
+              <Button onClick={() => setUninstallAsk(false)}>{t("Cancel")}</Button>
+              <Button kind="danger" onClick={() => void s.attempt(() => api.uninstallApp(uninstallData))}>
+                {t("Uninstall")}
+              </Button>
+            </>
+          }
+        >
+          <p className="soft">{t("Closes the manager and removes its program files, shortcuts and start-up entry. Mods installed in the game are not touched.")}</p>
+          <Line name={t("Also delete settings, cache and the default Downloads folder")}>
+            <Switch on={uninstallData} label={t("Also delete settings, cache and the default Downloads folder")} onChange={setUninstallData} />
+          </Line>
         </Modal>
       )}
       {danger && (

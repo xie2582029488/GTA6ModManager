@@ -2889,7 +2889,7 @@ dependencies = [
 
 [[package]]
 name = "palm"
-version = "2.4.1"
+version = "2.7.0"
 dependencies = [
  "aes",
  "anyhow",

@@ -309,7 +309,7 @@ impl Default for Settings {
             allowed_programs: vec![],
             modpacks_server: String::new(),
             custom_sources: vec![],
-            ui_scale: "100".into(),
+            ui_scale: "90".into(),
             auto_start: false,
             tray: true,
             download_limit_kbps: 0,
@@ -356,6 +356,60 @@ fn set_autostart(on: bool) -> Result<()> {
     ensure!(out.status.success() || !on, "Windows refused to change the start-up entry: {}", String::from_utf8_lossy(&out.stderr).trim());
     Ok(())
 }
+
+/// Downloads go into the manager's own folder by default: `<folder of GTA6ModManager.exe>/Downloads`.
+fn default_download_dir_in(exe: Option<&Path>, data: &Path) -> PathBuf {
+    exe.and_then(Path::parent).filter(|p| !p.as_os_str().is_empty()).map(|p| p.join("Downloads")).unwrap_or_else(|| data.join("Downloads"))
+}
+
+pub(crate) fn default_download_dir(data: &Path) -> PathBuf {
+    let exe = std::env::current_exe().ok();
+    default_download_dir_in(exe.as_deref(), data)
+}
+
+/// Runs after this window closed: removes the program files, shortcuts, registry entries and,
+/// when asked, the app data and default Downloads folder. Never touches mods installed in the game.
+const UNINSTALL_SCRIPT: &str = r#"param(
+  [int]$TargetPid,
+  [string]$ExeDir,
+  [string]$DataDir,
+  [string]$DownloadDir,
+  [int]$RemoveData
+)
+$ErrorActionPreference = 'SilentlyContinue'
+for ($i = 0; $i -lt 80; $i++) {
+  if (-not (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 250
+}
+Start-Sleep -Milliseconds 600
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'GTA6ModManager' -ErrorAction SilentlyContinue
+Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Palm' -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+  if ($dir) {
+    Remove-Item -LiteralPath (Join-Path $dir 'GTA6 Mod Manager.lnk') -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $dir 'GTA6 Mod Manager') -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+if ($ExeDir -and (Test-Path -LiteralPath $ExeDir)) {
+  Get-ChildItem -LiteralPath $ExeDir -File -Force -ErrorAction SilentlyContinue | Where-Object {
+    $_.Name -eq 'GTA6ModManager.exe' -or $_.Name -like 'GTA6ModManager.exe.old*' -or $_.Name -eq 'uninstall.exe' -or $_.Name -eq 'WebView2Loader.dll'
+  } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+}
+if ($RemoveData -eq 1) {
+  if ($DownloadDir -and (Test-Path -LiteralPath $DownloadDir)) {
+    Remove-Item -LiteralPath $DownloadDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  if ($DataDir -and (Test-Path -LiteralPath $DataDir)) {
+    Remove-Item -LiteralPath $DataDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+if ($ExeDir -and (Test-Path -LiteralPath $ExeDir)) {
+  if (-not (Get-ChildItem -LiteralPath $ExeDir -Force -ErrorAction SilentlyContinue)) {
+    Remove-Item -LiteralPath $ExeDir -Force -ErrorAction SilentlyContinue
+  }
+}
+Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+"#;
 
 struct Staged {
     dir: PathBuf,
@@ -939,6 +993,8 @@ pub struct Boot {
     /// The GitHub repository this copy was built from, or Palm's homepage.
     repo: &'static str,
     data_dir: PathBuf,
+    /// Default download folder: the manager's own `Downloads` folder.
+    default_download_dir: PathBuf,
     runner: Option<Runner>,
     runner_error: Option<String>,
     launcher: Option<play::Launcher>,
@@ -1060,6 +1116,7 @@ fn boot_now(s: &App) -> Boot {
         commit: env!("PALM_COMMIT"),
         repo: env!("PALM_REPO"),
         data_dir: s.data.clone(),
+        default_download_dir: default_download_dir(&s.data),
         launcher: runner.as_ref().and_then(|r| s.launcher(r)),
         shared: shared_saves(runner.as_ref()),
         runner,
@@ -1212,6 +1269,20 @@ pub struct Catalogue {
 
 /// A source whose last real read took at least this many milliseconds counts as slow.
 const SLOW_SOURCE_MS: u64 = 8000;
+/// One source may not hold the whole market longer than this; the others are shown without it.
+const SOURCE_WAIT_SECS: u64 = 25;
+/// Reading a slow source's own saved copy should take no time at all.
+const SLOW_WAIT_SECS: u64 = 8;
+
+async fn list_within<F>(secs: u64, fut: F) -> Result<sources::Listing>
+where
+    F: std::future::Future<Output = Result<sources::Listing>>,
+{
+    match tokio::time::timeout(std::time::Duration::from_secs(secs), fut).await {
+        Ok(r) => r,
+        Err(_) => Err(anyhow::anyhow!("The site took too long to answer")),
+    }
+}
 
 /// Everything the active sources list, before the GTA VI check.
 async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
@@ -1229,10 +1300,13 @@ async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
     let (fast_used, slow_used): (Vec<_>, Vec<_>) = used.into_iter().partition(|x| !(auto && known_slow.contains(x.info().id)));
     let (fast_own, slow_own): (Vec<_>, Vec<_>) = settings.custom_sources.iter().cloned().partition(|c| !(auto && known_slow.contains(&c.id)));
     let began = std::time::Instant::now();
-    let read_fast = futures_util::future::join_all(fast_used.iter().map(|src| async move { (src.info().id.to_string(), src.list(&s.net, fresh).await, began.elapsed().as_secs_f32()) })).await;
+    let read_fast = futures_util::future::join_all(fast_used.iter().map(|src| async move {
+        let list = list_within(SOURCE_WAIT_SECS, src.list(&s.net, fresh)).await;
+        (src.info().id.to_string(), list, began.elapsed().as_secs_f32())
+    })).await;
     let read_own = futures_util::future::join_all(fast_own.iter().map(|c| async move {
         let list = if c.url.starts_with("https://") {
-            sources::jsonlist::fetch(&s.net, &c.id, &c.url, fresh).await
+            list_within(SOURCE_WAIT_SECS, sources::jsonlist::fetch(&s.net, &c.id, &c.url, fresh)).await
         } else {
             Err(anyhow::anyhow!("A source needs an https address"))
         };
@@ -1246,10 +1320,13 @@ async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
         let keep = sources::read_every();
         sources::set_read_every(7 * 86_400);
         let began_slow = std::time::Instant::now();
-        let r1 = futures_util::future::join_all(slow_used.iter().map(|src| async move { (src.info().id.to_string(), src.list(&s.net, false).await, began_slow.elapsed().as_secs_f32()) })).await;
+        let r1 = futures_util::future::join_all(slow_used.iter().map(|src| async move {
+            let list = list_within(SLOW_WAIT_SECS, src.list(&s.net, false)).await;
+            (src.info().id.to_string(), list, began_slow.elapsed().as_secs_f32())
+        })).await;
         let r2 = futures_util::future::join_all(slow_own.iter().map(|c| async move {
             let list = if c.url.starts_with("https://") {
-                sources::jsonlist::fetch(&s.net, &c.id, &c.url, false).await
+                list_within(SLOW_WAIT_SECS, sources::jsonlist::fetch(&s.net, &c.id, &c.url, false)).await
             } else {
                 Err(anyhow::anyhow!("A source needs an https address"))
             };
@@ -1316,6 +1393,28 @@ async fn catalogue(s: Tauri<'_, App>, fresh: bool) -> Res<Catalogue> {
 pub(crate) async fn catalogue_now(s: &App, fresh: bool) -> Catalogue {
     let (mut mods, mut states) = gather(s, fresh).await;
     let set = s.settings();
+    let active: Vec<String> = sources::all().iter().map(|x| x.info()).filter(|x| set.uses(x)).map(|x| x.id.to_string()).collect();
+    // Nothing came back at all (first start on a slow network, or every site was unreachable):
+    // fall back to the last saved list, and to the list shipped inside the app when there is none.
+    if mods.is_empty() {
+        let mut fallback: Vec<ModInfo> = s.net.recall::<Vec<ModInfo>>(KEPT);
+        if fallback.is_empty() {
+            fallback = sources::seed_catalogue();
+            say(&s.data, &format!("No source could be read; showing the built-in list of {} mods", fallback.len()));
+        }
+        fallback.retain(|m| !policy::unlisted(m) && (active.iter().any(|id| m.source == *id) || set.links.iter().any(|l| l.uid == m.uid)));
+        mods = fallback;
+    }
+    // A source that failed or timed out should not drop its mods from the list: keep what was saved before.
+    let failed: HashSet<String> = states.iter().filter(|x| x.error.is_some()).map(|x| x.id.clone()).collect();
+    if !failed.is_empty() {
+        let old: Vec<ModInfo> = s.net.recall::<Vec<ModInfo>>(KEPT);
+        for m in old {
+            if failed.contains(&m.source) && !policy::unlisted(&m) && !mods.iter().any(|o| o.uid == m.uid) {
+                mods.push(m);
+            }
+        }
+    }
     let allow = |uid: &str| set.allow_programs || set.allowed_programs.iter().any(|a| a.uid == uid && !a.without);
     {
         let facts = lock(&s.facts);
@@ -1348,8 +1447,9 @@ pub(crate) async fn catalogue_now(s: &App, fresh: bool) -> Catalogue {
         st.count = mods.iter().filter(|m| m.source == st.id).count();
     }
     lock(&s.catalogue).clone_from(&mods);
-    // For the next start. Not when a source is missing: the longer list from before says more.
-    if states.iter().all(|x| x.error.is_none())
+    // Keep whatever was read, even when a source failed: partial answers are still useful,
+    // and the fallback merge above keeps the failed source's older mods in the file.
+    if !mods.is_empty()
         && let Err(e) = s.net.keep(KEPT, &mods)
     {
         say(&s.data, &format!("Could not keep the mod list: {e:#}"));
@@ -1370,11 +1470,18 @@ fn catalogue_kept(s: Tauri<App>) -> Option<Catalogue> {
 }
 
 fn kept_now(s: &App) -> Option<Catalogue> {
-    let mut mods: Vec<ModInfo> = s.net.recall(KEPT);
     let settings = s.settings();
     let used: Vec<_> = sources::all().iter().map(|x| x.info()).filter(|x| settings.uses(x)).map(|x| x.id).collect();
+    let mut mods: Vec<ModInfo> = s.net.recall::<Vec<ModInfo>>(KEPT);
     // A source switched off since then may still be in the file, when another one did not answer.
-    mods.retain(|m| !policy::unlisted(m) && (used.iter().any(|id| m.source == *id) || settings.links.iter().any(|l| l.uid == m.uid)));
+    let in_use = |m: &ModInfo| !policy::unlisted(m) && (used.iter().any(|id| m.source == *id) || settings.links.iter().any(|l| l.uid == m.uid));
+    mods.retain(in_use);
+    if mods.is_empty() {
+        // Nothing saved yet: show the built-in list at once instead of an empty page.
+        let mut seed = sources::seed_catalogue();
+        seed.retain(in_use);
+        mods = seed;
+    }
     let mut now = lock(&s.catalogue);
     if mods.is_empty() || !now.is_empty() {
         return None;
@@ -4757,6 +4864,45 @@ fn restart_app(app: AppHandle) -> Res<()> {
     app.restart()
 }
 
+/// Close the manager and let a small helper remove its program files, shortcuts, start-up entry and
+/// uninstall entry. When `remove_data` is set, also delete the app's settings/cache and its default
+/// `<manager folder>/Downloads` folder. Mods already installed in the game are never touched.
+#[tauri::command]
+async fn uninstall_app(app: AppHandle, remove_data: bool) -> Res<()> {
+    let s = app.state::<App>();
+    let _held = s.claim(false).map_err(text)?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe_dir = exe.parent().context("Cannot tell where GTA6 Mod Manager runs from").map_err(text)?.to_path_buf();
+    let data = s.data.clone();
+    let download = if remove_data {
+        let current = s.settings().download_dir;
+        if runner::same_path(&current, &exe_dir.join("Downloads")) || current.starts_with(&data) { current } else { PathBuf::new() }
+    } else {
+        PathBuf::new()
+    };
+    let script = std::env::temp_dir().join(format!("gta6mm-uninstall-{}.ps1", std::process::id()));
+    fs::write(&script, UNINSTALL_SCRIPT).map_err(|e| e.to_string())?;
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+        .arg(&script)
+        .arg("-TargetPid")
+        .arg(std::process::id().to_string())
+        .arg("-ExeDir")
+        .arg(&exe_dir)
+        .arg("-DataDir")
+        .arg(&data)
+        .arg("-DownloadDir")
+        .arg(&download)
+        .arg("-RemoveData")
+        .arg(if remove_data { "1" } else { "0" })
+        .creation_flags(0x0800_0000);
+    cmd.spawn().map_err(|e| format!("Cannot start the uninstaller: {e}"))?;
+    say(&data, "Uninstalling on request");
+    app.exit(0);
+    Ok(())
+}
+
 #[tauri::command(async)]
 pub(crate) fn open_url(url: String) -> Res<()> {
     let u = reqwest::Url::parse(&url).map_err(|_| "Not a web address")?;
@@ -4886,8 +5032,18 @@ impl App {
             }
             Settings::default()
         });
-        if settings.download_dir.as_os_str().is_empty() {
-            settings.download_dir = data.join("downloads");
+        let old_downloads = data.join("downloads");
+        let default_downloads = default_download_dir(&data);
+        let mut set_downloads = false;
+        if settings.download_dir.as_os_str().is_empty() || settings.download_dir == old_downloads {
+            if settings.download_dir != default_downloads {
+                settings.download_dir = default_downloads.clone();
+                let _ = fs::create_dir_all(&settings.download_dir);
+                set_downloads = !agent;
+            }
+        }
+        if set_downloads {
+            let _ = fsx::write_json(&data.join("settings.json"), &settings);
         }
         // One-time migration: automatic updates are turned on by default for existing installs too.
         let auto_marker = data.join("auto-update-default-v1");
@@ -4897,6 +5053,24 @@ impl App {
                 let _ = fsx::write_json(&data.join("settings.json"), &settings);
             }
             let _ = fs::write(&auto_marker, b"1");
+        }
+        // This update turns automatic updates back on for every existing install; the user can still switch it off.
+        let auto_marker_v2 = data.join("auto-update-default-v2");
+        if !agent && !auto_marker_v2.exists() {
+            if !settings.auto_update {
+                settings.auto_update = true;
+                let _ = fsx::write_json(&data.join("settings.json"), &settings);
+            }
+            let _ = fs::write(&auto_marker_v2, b"1");
+        }
+        // One-time migration: the interface scale starts at 90% (automatic stays available in Settings).
+        let scale_marker = data.join("ui-scale-90-v1");
+        if !agent && !scale_marker.exists() {
+            if settings.ui_scale.is_empty() || settings.ui_scale == "100" || settings.ui_scale == "auto" {
+                settings.ui_scale = "90".into();
+                let _ = fsx::write_json(&data.join("settings.json"), &settings);
+            }
+            let _ = fs::write(&scale_marker, b"1");
         }
         // How long a source's list is kept before the site is asked again: one hour unless the user chose.
         sources::set_read_every(u64::from(settings.source_refresh_mins.max(1)) * 60);
@@ -4971,8 +5145,8 @@ impl App {
     /// Settings and listing facts as the window last saved them. An agent reads them before each tool call.
     pub(crate) fn reread(&self) {
         if let Ok(mut set) = fsx::read_json::<Settings>(&self.data.join("settings.json")) {
-            if set.download_dir.as_os_str().is_empty() {
-                set.download_dir = self.data.join("downloads");
+            if set.download_dir.as_os_str().is_empty() || set.download_dir == self.data.join("downloads") {
+                set.download_dir = default_download_dir(&self.data);
             }
             *lock(&self.settings) = set;
         }
@@ -5764,11 +5938,11 @@ pub fn run() {
             boot, dismiss_notice, save_settings, allow_program, find_folders, catalogue, catalogue_kept, verify_listings, releases, readme, pictures, precheck, translate_text, translate_many, translate_probe, mcp_clients, mcp_connect, mcp_disconnect, add_link, remove_link,
             download, site_open, site_close, site_say, site_pick, list_downloads, download_action, download_verify, prepare, choose, discard, install, installed, still_works, uninstall_preview,
             uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, key_override, keys_switch, keys_in_game, keyboard, key_script_write, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
-            purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, defender_update, open_protection_history, restart_app, reveal,
+            purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, defender_update, open_protection_history, restart_app, uninstall_app, reveal,
             start_game, save_list, save_now, save_restore, save_forget, mod_sets, set_action, hunt_state, hunt_action, last_crash, undo_since, last_played,
             options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, warnings_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
-            report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_save,
+            report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_clear, report::report_save,
             modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_submit, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget, modpacks::stars, modpacks::stars_mine, modpacks::star,
             pkg_list, pkg_add_root, pkg_remove_root, pkg_script, pkg_run, crash_isolate,
             load_order, load_order_set, load_order_auto, load_order_fix, update_rollbacks,
@@ -5793,6 +5967,13 @@ pub fn run() {
 mod tests {
     use super::*;
     use crate::sources::{gta6modscn, sixmods};
+
+    #[test]
+    fn downloads_start_in_the_manager_folder() {
+        assert_eq!(default_download_dir_in(Some(Path::new(r"D:\Games\GTA6ModManager\GTA6ModManager.exe")), Path::new(r"C:\data")), Path::new(r"D:\Games\GTA6ModManager\Downloads"));
+        assert_eq!(default_download_dir_in(None, Path::new(r"C:\data")), Path::new(r"C:\data\Downloads"));
+        assert!(UNINSTALL_SCRIPT.contains("GTA6ModManager.exe") && UNINSTALL_SCRIPT.contains("RemoveData"));
+    }
 
     #[test]
     fn an_update_goes_to_the_copy_that_runs() {
@@ -6354,8 +6535,11 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let open = || App::open(t.path().join("data"), true, &|| Box::new(|_| {})).unwrap();
         let s = open();
-        assert!(kept_now(&s).is_none(), "nothing was read yet");
+        let builtin = kept_now(&s).expect("the built-in list is shown before any source was read");
+        assert!(builtin.mods.len() > 100, "only {} built-in mods", builtin.mods.len());
+        let s = open();
         let listed = |uid: &str, source: &str| ModInfo { uid: uid.into(), name: "A".into(), source: source.into(), ..Default::default() };
+        s.save_settings(Settings { sources_off: vec![boards::VICE.into()], ..s.settings() }).unwrap();
         s.net.keep(KEPT, &vec![listed("github:a/b", "github"), listed("vice:c", boards::VICE), listed("vice:d", boards::VICE)]).unwrap();
         lock(&s.settings).links = vec![listed("vice:d", boards::VICE)];
         let kept: Vec<_> = kept_now(&s).unwrap().mods.into_iter().map(|m| m.info.uid).collect();
@@ -6399,17 +6583,21 @@ mod tests {
     }
 
     #[test]
-    fn an_optional_source_waits_to_be_turned_on() {
+    fn all_sources_start_on_and_can_be_switched_off() {
         let all: Vec<SourceInfo> = sources::all().iter().map(|s| s.info()).collect();
         let used = |s: &Settings| all.iter().filter(|i| s.uses(i)).map(|i| i.id).collect::<Vec<_>>();
-        // Settings saved by an earlier Palm do not know the new list.
+        // Settings saved by an earlier Palm do not know the new list: every source is on by default.
         let mut s: Settings = serde_json::from_str(r#"{"sourcesOff":["github"]}"#).unwrap();
-        assert_eq!(used(&s), ["portwatch", "gta6mods", gta6modscn::ID, sixmods::ID]);
+        let on = used(&s);
+        assert!(!on.contains(&"github"));
+        for id in [gta6modscn::ID, sixmods::ID, "gtahub", "aviary", gta6modsfr::ID, boards::LIBERTY, boards::VICE, "vreone", "gta6mods", "portwatch"] {
+            assert!(on.contains(&id), "{id} should be on by default");
+        }
         assert!(s.lists.is_empty(), "lists are new and start empty");
-        s.sources_on.push(gta6modsfr::ID.into());
-        assert_eq!(used(&s), ["portwatch", "gta6mods", gta6modscn::ID, sixmods::ID, gta6modsfr::ID]);
-        s.sources_on.push(boards::LIBERTY.into());
-        assert_eq!(used(&s).last(), Some(&boards::LIBERTY));
+        s.sources_off.push(gta6modsfr::ID.into());
+        assert!(!used(&s).contains(&gta6modsfr::ID), "any source can still be switched off");
+        s.sources_off.retain(|x| x != gta6modsfr::ID);
+        assert!(used(&s).contains(&gta6modsfr::ID), "and switched back on");
     }
 
     #[test]

@@ -166,10 +166,10 @@ impl Source for Aviary {
             id: ID,
             name: "aVIary",
             home: "https://aviary.at/mods/",
-            access: "Off until you turn it on. Reads aVIary's public registry file on GitHub, whose mods are reviewed by its curators. Downloads come from each mod's own repository.",
+            access: "On by default; turn it off in Settings, Mod sources if you do not want it. Reads aVIary's public registry file on GitHub, whose mods are reviewed by its curators. Downloads come from each mod's own repository.",
             browsable: true,
             checked: "2026-12-23T12:00:00Z",
-            optional: true,
+            optional: false,
         }
     }
     fn list<'a>(&'a self, net: &'a Net, fresh: bool) -> BoxFuture<'a, Result<Listing>> {

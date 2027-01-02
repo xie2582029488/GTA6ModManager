@@ -1,6 +1,6 @@
 // "Inbox": the reports and ideas sent from this PC, and a short chat with Palm's developer about each.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Inbox as Tray, Lock, RotateCcw, Send } from "lucide-react";
+import { ArrowLeft, Inbox as Tray, Lock, RotateCcw, Send, Trash2 } from "lucide-react";
 import { ago, api, unread, type Chat, type Mail } from "../api";
 import { Button, Modal } from "../ui";
 import { en, t, tr } from "../i18n";
@@ -65,6 +65,8 @@ export function Inbox({ mail, guide, onMail, reload, onClose }: { mail: Mail; /*
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const chat = mail.chats.find((c) => c.key === open);
   const sent = mail.sent.find((r) => r.key === open);
@@ -105,6 +107,19 @@ export function Inbox({ mail, guide, onMail, reload, onClose }: { mail: Mail; /*
     setBusy(false);
   };
   const offline = mail.error && <p className="bad-text" role="alert">{tr(mail.error)}</p>;
+  const clearAll = async () => {
+    setClearing(true);
+    setError("");
+    try {
+      await api.reportClear();
+      setConfirmClear(false);
+      setOpen(null);
+      reload();
+    } catch (e) {
+      setError(String(e));
+    }
+    setClearing(false);
+  };
 
   if (sent)
     return (
@@ -205,11 +220,33 @@ export function Inbox({ mail, guide, onMail, reload, onClose }: { mail: Mail; /*
         <p className="soft">这里显示本机提交过的反馈记录；反馈会提交到作者「孤独的狼」的 GitHub 仓库 Issues，回复也在 GitHub 查看。</p>
       )}
       {offline}
+      {error && <p className="bad-text" role="alert">{tr(error)}</p>}
       <div className="row">
         <Button kind="main" icon={<Send size={15} />} onClick={() => void api.openUrl(ISSUES_URL)}>
           打开 GitHub Issues
         </Button>
+        <Button kind="quiet" icon={<Trash2 size={15} />} disabled={!mail.sent.length || clearing} onClick={() => setConfirmClear(true)}>
+          {t("Clear records")}
+        </Button>
       </div>
+      {confirmClear && (
+        <div className="report-safe" role="alert">
+          <Trash2 size={20} aria-hidden />
+          <span>
+            <b>{t("Clear feedback records?")}</b>
+            <br />
+            {t("Clears all feedback records stored on this PC and their local report files. Nothing on GitHub Issues is deleted.")}
+          </span>
+          <div className="row end">
+            <Button disabled={clearing} onClick={() => setConfirmClear(false)}>
+              {t("Cancel")}
+            </Button>
+            <Button kind="danger" busy={clearing} onClick={() => void clearAll()}>
+              {t("Clear")}
+            </Button>
+          </div>
+        </div>
+      )}
       <ul className="mail">
         {mail.sent.map((r) => {
           const c = mail.chats.find((x) => x.key === r.key);

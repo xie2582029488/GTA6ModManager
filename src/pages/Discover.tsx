@@ -386,7 +386,7 @@ export function Discover() {
         {(m) => <ModCard mod={m} full={view === "big"} />}
       </Slots>
     )
-  ) : s.loading || !s.catalogue ? (
+  ) : s.loading ? (
     view === "rows" ? (
       <div className="mlist" aria-hidden>
         {Array.from({ length: 8 }, (_, i) => (
@@ -401,7 +401,9 @@ export function Discover() {
       <Button onClick={reset}>{t("Show all mods")}</Button>
     </Empty>
   ) : (
-    <Empty title={t("No mods to show")} text={t("No source could be read. Check your connection and refresh.")} />
+    <Empty title={t("No mods to show")} text={t("No source could be read. Check your connection and refresh.")}>
+      <Button onClick={() => void s.refreshCatalogue(true)}>{t("Retry")}</Button>
+    </Empty>
   );
 
   return (

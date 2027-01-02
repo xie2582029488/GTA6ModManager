@@ -280,7 +280,7 @@ nav {
   background-clip: text;
   color: transparent;
 }
-nav > button {
+nav button {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -293,27 +293,27 @@ nav > button {
   text-align: left;
   transition: background 0.2s, color 0.2s, translate 0.2s var(--ease);
 }
-nav > button:active {
+nav button:active {
   translate: 2px 0;
 }
-nav > button:hover {
+nav button:hover {
   color: var(--text);
   background: var(--panel);
 }
-nav > button[aria-current] {
+nav button[aria-current] {
   background: var(--raised);
   color: var(--text);
 }
-nav > button svg {
+nav button svg {
   flex: none;
 }
-nav > button[aria-current] svg {
+nav button[aria-current] svg {
   color: var(--accent);
 }
-nav > button span {
+nav button span {
   flex: 1;
 }
-nav > button i {
+nav button i {
   flex: none;
   font: 600 12px/18px Barlow;
   min-width: 18px;
@@ -2834,7 +2834,7 @@ nav {
 .brand {
   padding: 4px 8px 12px;
 }
-nav > button {
+nav button {
   padding: 7px 10px;
 }
 .btn {
@@ -2922,8 +2922,36 @@ nav.rail {
   align-items: center;
   gap: 4px;
   padding: 12px 0 14px;
+  min-height: 0;
+  overflow: hidden;
 }
-nav.rail > button {
+/* Only the main list scrolls when the window is short or the interface is zoomed in:
+   the bottom block (Play, feedback, settings, runner status and version) stays visible. */
+nav.rail > .rail-scroll {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+nav.rail > .rail-scroll::-webkit-scrollbar {
+  display: none;
+}
+nav.rail.wide > .rail-scroll {
+  align-items: stretch;
+}
+nav.rail > button,
+nav.rail > .rail-logo,
+nav.rail > .status,
+nav.rail > .ver {
+  flex: none;
+}
+nav.rail button {
   position: relative;
   justify-content: center;
   width: 44px;
@@ -2933,21 +2961,24 @@ nav.rail > button {
 }
 /* Room for the update button in the smallest window. */
 @media (max-height: 700px) {
-  nav > button {
+  nav button {
     padding-block: 4px;
   }
   nav.rail {
     gap: 2px;
   }
-  nav.rail > button:not(.rail-logo) {
+  nav.rail > .rail-scroll {
+    gap: 2px;
+  }
+  nav.rail button:not(.rail-logo) {
     height: 33px;
   }
 }
-nav.rail > button[aria-current] {
+nav.rail button[aria-current] {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
 }
-nav.rail > button[aria-current]::before {
+nav.rail button[aria-current]::before {
   content: "";
   position: absolute;
   left: -12px;
@@ -2957,11 +2988,11 @@ nav.rail > button[aria-current]::before {
   border-radius: 3px;
   background: var(--accent);
 }
-nav.rail > button:active {
+nav.rail button:active {
   translate: 0;
   scale: 0.94;
 }
-nav.rail > button > i {
+nav.rail button > i {
   position: absolute;
   top: 4px;
   right: 2px;
@@ -4083,7 +4114,10 @@ nav.rail.wide {
   align-items: stretch;
   padding: 12px 12px 14px;
 }
-nav.rail.wide > button {
+nav.rail.wide > .rail-scroll {
+  width: 100%;
+}
+nav.rail.wide button {
   justify-content: flex-start;
   gap: 12px;
   width: auto;
@@ -4091,16 +4125,16 @@ nav.rail.wide > button {
   font-weight: 600;
   white-space: nowrap;
 }
-nav.rail.wide > button > svg,
-nav.rail.wide > button > img {
+nav.rail.wide button > svg,
+nav.rail.wide button > img {
   flex: none;
 }
-nav.rail.wide > button > span {
+nav.rail.wide button > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-nav.rail.wide > button > i {
+nav.rail.wide button > i {
   position: static;
   margin-left: auto;
 }
