@@ -49,13 +49,31 @@ const readStore = <T,>(key: string): T | null => {
 const kept = readStore<Record<string, [string, string]>>(STORE);
 if (kept) {
   for (const [k, v] of Object.entries(kept)) {
-    if (Array.isArray(v) && typeof v[0] === "string" && typeof v[1] === "string") live.set(k, [v[0], v[1]]);
+    if (!Array.isArray(v) || typeof v[0] !== "string" || typeof v[1] !== "string") continue;
+    // Older versions kept the untranslated text when every engine failed; drop those so they are asked again.
+    const parts = k.split("\u0001");
+    const rawName = parts[1] ?? "";
+    const rawSummary = parts.slice(2).join("\u0001");
+    if (v[0] === rawName && v[1] === rawSummary) continue;
+    live.set(k, [v[0], v[1]]);
   }
 }
 const keptNames = readStore<Record<string, string>>(NAME_STORE);
 if (keptNames) {
-  for (const [k, v] of Object.entries(keptNames)) if (typeof v === "string" && v) liveName.set(k, v);
+  for (const [k, v] of Object.entries(keptNames)) if (typeof v === "string" && v && v !== k) liveName.set(k, v);
 }
+
+/** Failed attempts wait a little before being asked for again, instead of being remembered as untranslated forever. */
+const RETRY_MS = 20_000;
+const retryAt = new Map<string, number>();
+let retryTimer: number | undefined;
+const tryLater = () => {
+  if (retryTimer) return;
+  retryTimer = window.setTimeout(() => {
+    retryTimer = undefined;
+    publish();
+  }, RETRY_MS);
+};
 
 /** Mods waiting for name + summary to be translated together, and names waiting on their own. */
 const waiting = new Map<string, { name: string; summary: string }>();
@@ -142,15 +160,37 @@ async function flush() {
     if (!p.summary) {
       // A name on its own: the table already has the summary.
       const name = tr(p.name);
-      liveName.set(p.name, name ?? p.name);
-      if (name && name !== p.name) changed = true;
+      if (name) {
+        liveName.set(p.name, name);
+        if (name !== p.name) changed = true;
+      } else {
+        retryAt.set(`n:${p.name}`, Date.now() + RETRY_MS);
+        tryLater();
+      }
       continue;
     }
-    const name = tr(p.name) ?? p.name;
-    const summary = p.summary === p.name ? name : tr(p.summary) ?? p.summary;
-    // Kept even when nothing came back, so the same text is not asked for over and over.
-    live.set(p.k, [name, summary]);
-    if (name !== p.name || summary !== p.summary) changed = true;
+    const name = tr(p.name);
+    const summary = p.summary === p.name ? name : tr(p.summary);
+    const needSummary = p.summary !== p.name && askable(p.summary);
+    if (name || summary) {
+      if (needSummary && !summary) {
+        // Show the translated name now, but ask for the whole pair again later so the summary is not left behind.
+        if (name && name !== p.name) {
+          liveName.set(p.name, name);
+          changed = true;
+        }
+        retryAt.set(p.k, Date.now() + RETRY_MS);
+        tryLater();
+        continue;
+      }
+      const finalName = name ?? p.name;
+      const finalSummary = p.summary === p.name ? (name ?? p.summary) : (summary ?? p.summary);
+      live.set(p.k, [finalName, finalSummary]);
+      if (finalName !== p.name || finalSummary !== p.summary) changed = true;
+    } else {
+      retryAt.set(p.k, Date.now() + RETRY_MS);
+      tryLater();
+    }
   }
   persist();
   if (changed) publish();
@@ -162,6 +202,7 @@ function enqueue(m: Said) {
   if (waiting.size >= WAITING) return;
   const k = keyOf(m);
   if (live.has(k) || waiting.has(k)) return;
+  if ((retryAt.get(k) ?? 0) > Date.now()) return;
   if (!askable(m.name) && !askable(m.summary)) return;
   waiting.set(k, { name: m.name, summary: m.summary });
   schedule(140);
@@ -171,6 +212,7 @@ function enqueueName(raw: string) {
   if (!liveOn()) return;
   if (liveName.has(raw) || nameWaiting.has(raw)) return;
   if (nameWaiting.size >= WAITING) return;
+  if ((retryAt.get(`n:${raw}`) ?? 0) > Date.now()) return;
   if (!askable(raw)) return;
   nameWaiting.add(raw);
   schedule(140);

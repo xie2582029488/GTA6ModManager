@@ -414,7 +414,7 @@ export type SuspectCheck = { id: "other" | "gone" | "switch" | "mixed" | "taken"
 /** A menu or key a loader brings. `file` is null for a key without a file, such as plugin reload. `chosen`: read from its settings, not the default. */
 export type LoaderMenu = { name: string; file: string | null; enabled: boolean; key: string; chosen: boolean };
 /** One key a mod uses. `origin`: read from its settings, a loader's menu, or named in its description. */
-export type KeyUse = { key: string; action: string; origin: "settings" | "loader" | "text" | "runner"; file: string | null; path: string | null; editable: boolean; off: boolean; /** Works only in the mod's own menu or map. */ inside: boolean; /** Controller buttons, not a key. */ pad: boolean; /** Palm can switch it off in the mod's settings. */ can: boolean; /** Palm knows what to write to switch it on again. */ back: boolean };
+export type KeyUse = { key: string; action: string; origin: "settings" | "loader" | "text" | "runner"; file: string | null; path: string | null; editable: boolean; off: boolean; /** Works only in the mod's own menu or map. */ inside: boolean; /** Controller buttons, not a key. */ pad: boolean; /** Palm can switch it off in the mod's settings. */ can: boolean; /** Palm knows what to write to switch it on again. */ back: boolean; /** Set to blank (no key bound) in the manager. */ blank?: boolean };
 /** `uid` and `record` are "runner" for the runner's own keys. `idleFile`: its bindings.ini while keyboard and mouse controls are off. */
 export type ModKeys = { uid: string; name: string; record: string | null; on: boolean; keys: KeyUse[]; idleFile: string | null };
 export type DeckKind = { name: string; cols: number; rows: number };
@@ -632,6 +632,7 @@ export const api = {
   adopt: (paths: string[]) => invoke<Rec>("adopt", { paths }),
   adoptBase: (id: string) => invoke<Rec>("adopt_base", { id }),
   keybindings: () => invoke<ModKeys[]>("keybindings"),
+  keyOverride: (uid: string, action: string, key: string | null) => invoke<void>("key_override", { uid, action, key }),
   switchKeys: (id: string, uses: KeyUse[], on: boolean) => invoke<void>("keys_switch", { id, uses: uses.map((u) => [u.path, u.action]), on }),
   /** The list of keys in the game: switch it, or choose its key by key code. Null: this runner cannot show it. */
   keysInGame: (set?: boolean, key?: number) => invoke<{ on: boolean; key: string } | null>("keys_in_game", { set: set ?? null, key: key ?? null }),

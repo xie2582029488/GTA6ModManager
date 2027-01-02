@@ -6,6 +6,7 @@ import { ONLY_FIX, type Ask } from "../install";
 import { Button, Findings, Modal, Run, useStore } from "../ui";
 import { KIND, PLACE } from "../packs";
 import { en, t, tn, tr } from "../i18n";
+import { said } from "../modtext";
 
 const OVERLAP = ["Another mod uses the same files", "Would replace part of the runner"];
 const CHOOSE = "Choose a version";
@@ -612,6 +613,7 @@ function Parts({ ask, r }: { ask: Ask; r: Review }) {
 function Problem({ ask, first }: { ask: Ask; first: Review }) {
   const s = useStore();
   const [r, setR] = useState(first);
+  const modName = said(r.info).name || ask.name;
   // A second menu is the whole question: nothing to unfold first.
   const [more, setMore] = useState(onlyMenus(first));
   const [place, setPlace] = useState<Place>("auto");
@@ -797,7 +799,7 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
       )}
       {pick || r.plan.variants.length > 0 ? (
         <label className="field">
-          {t("{name} comes in several versions. Pick the one for your setup.", { name: ask.name })}
+          {t("{name} comes in several versions. Pick the one for your setup.", { name: modName })}
           <select disabled={checking} value={r.plan.variant ?? "?"} onChange={(e) => choose(e.target.value, place)}>
             <option value="?" disabled>
               {t("Choose one")}
@@ -816,16 +818,16 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
           // VISE is there, but a part is missing, off or too old.
           <Findings list={serious} />
         ) : (
-          <p>{t("{name} is loaded by VISE, which you do not have yet. Palm can install both, VISE first.", { name: ask.name })}</p>
+          <p>{t("{name} is loaded by VISE, which you do not have yet. Palm can install both, VISE first.", { name: modName })}</p>
         )
       ) : hook ? (
-        <p>{t("{name} links to ViceHook, which you do not have yet. Palm can install both, ViceHook first.", { name: ask.name })}</p>
+        <p>{t("{name} links to ViceHook, which you do not have yet. Palm can install both, ViceHook first.", { name: modName })}</p>
       ) : needs ? (
         <div className="deps">
           {depIds.length > 0 && (
             <>
               <h3>{t("Mods it needs")}</h3>
-              <p className="soft">{t("{name} will not load without these. Install them first, then Palm checks again.", { name: ask.name })}</p>
+              <p className="soft">{t("{name} will not load without these. Install them first, then Palm checks again.", { name: modName })}</p>
               <ul>
                 {depIds.map((id) => {
                   const m = listed(id);
@@ -876,7 +878,7 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
         </div>
       ) : game ? (
         <>
-          <p>{t("{name} swaps these files in your game folder for its own:", { name: ask.name })}</p>
+          <p>{t("{name} swaps these files in your game folder for its own:", { name: modName })}</p>
           <ul className="paths">
             {r.plan.game.map((f) => (
               <li key={f}>{f}</li>
@@ -887,7 +889,7 @@ function Problem({ ask, first }: { ask: Ask; first: Review }) {
         </>
       ) : (
         <p>
-          <b>{ask.name}:</b>{" "}
+          <b>{modName}:</b>{" "}
           {overlap.length ? (owners.length ? t("This mod may overwrite files used by another installed mod.") : t("This mod may overwrite files that are already there.")) : only ? tr(only.detail) : t("Nothing else needs a decision.")}
         </p>
       )}

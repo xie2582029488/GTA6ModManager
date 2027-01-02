@@ -163,7 +163,14 @@ fn detect(dir: &Path) -> Option<PackageInfo> {
 
 fn query_env() -> Option<String> {
     let cmd = format!("[Environment]::GetEnvironmentVariable('{ENV_KEY}','User')");
-    let out = Command::new(PS).args(["-NoProfile", "-NonInteractive", "-Command", &cmd]).output().ok()?;
+    let mut c = Command::new(PS);
+    c.args(["-NoProfile", "-NonInteractive", "-Command", &cmd]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    let out = c.output().ok()?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (!v.is_empty()).then_some(v)
 }

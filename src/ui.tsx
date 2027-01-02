@@ -4,7 +4,7 @@ import { ago, api, CATEGORIES, day, SOURCES, thumb, VICEHOOK, VISE, type Boot, t
 import type { Job, Target } from "./install";
 import type { usePacks } from "./packs";
 import type { AiCase } from "./pages/AskAi";
-import { en, locale, t, tn, tr } from "./i18n";
+import { brandText, en, locale, t, tn, tr } from "./i18n";
 import { liveOn, translatable, useLiveMany } from "./live";
 import { healthName, healthOf } from "./health";
 import { named, said } from "./modtext";
@@ -353,7 +353,7 @@ export function Findings({ list }: { list: Finding[] }) {
     const set = new Set<string>();
     for (const f of list) {
       for (const s of [f.title, f.detail, f.risk, f.advice]) {
-        if (s && tr(s) === s && translatable(s)) set.add(s);
+        if (s && tr(s) === brandText(s) && translatable(s)) set.add(s);
       }
     }
     return [...set];
@@ -362,7 +362,7 @@ export function Findings({ list }: { list: Finding[] }) {
   const say = (s: string | undefined | null) => {
     if (!s) return "";
     const known = tr(s);
-    return known !== s ? known : (live[s] ?? s);
+    return known !== brandText(s) ? known : brandText(live[s] ?? s);
   };
   return (
     <ul className="findings">
@@ -415,7 +415,7 @@ const beside = (e: React.MouseEvent) => {
 };
 
 /** The browser's own modal dialog: it keeps focus inside and closes on Escape and on a click beside it. */
-export function Modal({ title, onClose, locked, dirty, wide, glass, side, children, foot }: { title: string; onClose: () => void; locked?: boolean; /** Holds changes that are not saved: a click beside it keeps it open. */ dirty?: boolean; wide?: boolean; glass?: boolean; /** A panel along the right edge. */ side?: boolean; children: ReactNode; foot?: ReactNode }) {
+export function Modal({ title, onClose, locked, dirty, wide, glass, side, onEscape, children, foot }: { title: string; onClose: () => void; locked?: boolean; /** Holds changes that are not saved: a click beside it keeps it open. */ dirty?: boolean; wide?: boolean; glass?: boolean; /** A panel along the right edge. */ side?: boolean; /** Called when Escape is pressed instead of closing (for key pickers: pick a blank key). */ onEscape?: () => void; children: ReactNode; foot?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current!;
@@ -446,7 +446,9 @@ export function Modal({ title, onClose, locked, dirty, wide, glass, side, childr
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
-        if (!locked) shut();
+        if (locked) return;
+        if (onEscape) onEscape();
+        else shut();
       }}
       onPointerDown={(e) => (outside.current = beside(e))}
       onClick={(e) => outside.current && beside(e) && !locked && !dirty && !typed.current && shut()}

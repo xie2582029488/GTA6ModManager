@@ -3,6 +3,7 @@ import { Check, Copy, FolderOpen, Pause, Play, RotateCcw, ShieldAlert, ShieldChe
 import { ago, api, size, type Item } from "../api";
 import { Art, Button, Empty, Head, Tabs, useStore } from "../ui";
 import { t, en, tr } from "../i18n";
+import { named } from "../modtext";
 
 /** Speeds the user may cap downloads at, in KB/s. 0: no limit. */
 const LIMITS: [kbps: number, name: string][] = [
@@ -60,10 +61,10 @@ function Row({ i }: { i: Item }) {
         <Art mod={i.info} size="row" />
         <div className="who">
           <b>
-            {i.info.name} {i.version}
+            {named(i.info)} {i.version}
           </b>
           <small className="path">{i.file}</small>
-          {!done && i.state !== "failed" && <progress max={100} value={pct} aria-label={t("{name} download", { name: i.info.name })} />}
+          {!done && i.state !== "failed" && <progress max={100} value={pct} aria-label={t("{name} download", { name: named(i.info) })} />}
           <small className={i.state === "failed" ? "bad-text" : ""}>{status}</small>
           {done && (
             <div className="verify-box">
@@ -147,7 +148,7 @@ function Row({ i }: { i: Item }) {
           <Button onClick={() => void s.attempt(() => api.openProtectionHistory())}>{t("Open Protection history")}</Button>
         )}
         {i.state === "failed" && !blocked && (
-          <Button kind="quiet" onClick={() => s.report({ category: "download", title: t("{name} could not be downloaded", { name: i.info.name }), error: i.error ?? "" })}>
+          <Button kind="quiet" onClick={() => s.report({ category: "download", title: t("{name} could not be downloaded", { name: named(i.info) }), error: i.error ?? "" })}>
             {t("Report this problem")}
           </Button>
         )}
@@ -173,7 +174,7 @@ function Row({ i }: { i: Item }) {
         <button
           type="button"
           className="icon"
-          aria-label={done ? t("Remove from list: {name}", { name: i.info.name }) : t("Cancel: {name}", { name: i.info.name })}
+          aria-label={done ? t("Remove from list: {name}", { name: named(i.info) }) : t("Cancel: {name}", { name: named(i.info) })}
           title={done ? t("Remove from list. The file stays.") : t("Cancel and delete what was downloaded")}
           onClick={() => act("cancel")}
         >

@@ -49,6 +49,8 @@ const fill = (s: string, vars?: Vars) => (vars ? s.replace(/\{(\w+)\}/g, (m, k: 
 /** The name this fork goes by. Texts from Palm's dictionaries that still say "Palm" are shown with it. */
 const BRAND = "GTA6 模组管理器";
 const brand = (s: string) => (s.includes("Palm") ? s.replace(/Palm's/g, `${BRAND} 的`).replace(/Palm/g, BRAND) : s);
+/** The brand-only text `tr` falls back to when no translation is known. */
+export const brandText = (s: string) => brand(s);
 
 /** Interface text, with {placeholders}. A missing Chinese entry falls back to the English key. */
 export const t = (key: string, vars?: Vars) => brand(fill(lang === "en" ? key : (dicts[lang][key] ?? key), vars));

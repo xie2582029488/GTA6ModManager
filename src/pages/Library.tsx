@@ -14,7 +14,7 @@ import { LoadOrder } from "./LoadOrder";
 import { Presets } from "./Presets";
 import { Transfer } from "./Transfer";
 import { en, t, tn, tr } from "../i18n";
-import { named, said } from "../modtext";
+import { named, said, useModTextTick } from "../modtext";
 
 const NEEDS: Record<string, string> = { vise: "VISE", vicehook: "ViceHook", "scripthook-vi": "ScriptHook VI" };
 const SORTS: Record<string, string> = { name: en("Name"), changed: en("Last changed"), type: en("Type of mod"), attention: en("Problems first") };
@@ -508,6 +508,7 @@ function Panel({ mod, onClose }: { mod: Installed; onClose: () => void }) {
 
 export function Library() {
   const s = useStore();
+  useModTextTick();
   const [shown, setShown] = useState("");
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState("");

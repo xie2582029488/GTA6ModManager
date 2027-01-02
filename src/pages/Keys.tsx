@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Pencil } from "lucide-react";
+import { Pencil, Search } from "lucide-react";
 import { api, VICEHOOK, type KeyUse, type ModKeys } from "../api";
 import { Button, Head, Modal, Switch, useStore } from "../ui";
 import { fields, setValue } from "../ini";
 import { keyCode, keyText, codeName } from "../keyname";
 import { Options } from "./Installed";
-import { Keyboard, own } from "./Keyboard";
+import { KeyPicker, Keyboard, own } from "./Keyboard";
 import { keyLabel } from "./Loaders";
 import { StreamDeck } from "./StreamDeck";
 import { t, tn, tr } from "../i18n";
@@ -18,6 +18,17 @@ const PADS: Record<string, string> = { A: "✕", B: "○", X: "□", Y: "△", L
 const onPlayStation = (key: string) => key.replace(/^Pad /, "").split("+").map((b) => PADS[b] ?? b).sort((a, b) => Number(/[↑↓←→]/.test(a)) - Number(/[↑↓←→]/.test(b))).join("+");
 /** A button the way this file writes it: `DPAD_UP` where it does so, else `UP`. */
 const padWord = (b: string, seen: string) => (/^(Up|Down|Left|Right)$/.test(b) ? (/dpad_/i.exec(seen)?.[0] ?? "") : "").toUpperCase() + b.toUpperCase();
+
+/** Formats a key picked on the on-screen keyboard the way the settings file already writes its keys. */
+function stylePicked(picked: string, old: string, vk?: number): string {
+  const was = old.trim().replace(/^["']|["']$/g, "");
+  const last = was.split("+").pop()!.trim();
+  if (/^\d{2,3}$/.test(was) && vk) return String(vk);
+  if (/^0x[0-9a-f]+$/i.test(last) && vk) return "0x" + vk.toString(16).toUpperCase().padStart(2, "0");
+  if (/^VK_/i.test(last)) return picked.length === 1 ? picked : `VK_${picked.toUpperCase().replace(/[^A-Z0-9]/g, "")}`;
+  if (last.length > 1 && last === last.toUpperCase() && !/^F\d+$/.test(last)) return picked.toUpperCase();
+  return picked;
+}
 
 /** Change one key in the mod's own settings file: press the new key, or type it. Only that line changes. */
 function KeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClose: () => void }) {
@@ -46,9 +57,14 @@ function KeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClose: ()
   const shown = (v: string) => (use.pad ? null : codeName(v)) ?? v;
   const label = (v: string) => (coded ? keyLabel(shown(v)) : v);
   const save = async () => {
+    if (!field) return;
+    await commit(value.trim());
+  };
+  const commit = async (next: string) => {
+    if (!field) return;
     setBusy(true);
     try {
-      const now = setValue(unix, field!, value.trim());
+      const now = setValue(unix, field, next);
       await api.writeOptions(mod.record!, use.path!, was!, was!.includes("\r\n") ? now.replace(/\n/g, "\r\n") : now);
       s.toast(t("{name} saved", { name: use.file ?? "" }));
       onClose();
@@ -64,6 +80,11 @@ function KeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClose: ()
       onClose={onClose}
       locked={busy}
       dirty={!!field && value !== field.value}
+      wide
+      glass
+      onEscape={() => {
+        if (field && !busy) void commit("none");
+      }}
       foot={
         <>
           <Button onClick={onClose} disabled={busy}>
@@ -107,6 +128,18 @@ function KeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClose: ()
               }}
             />
           </label>
+          {!use.pad && (
+            <div className="keyedit-picker">
+              <KeyPicker
+                value={label(value)}
+                onPick={(picked, vk) => {
+                  if (busy) return;
+                  void commit(picked ? stylePicked(picked, field.value, vk) : "none");
+                }}
+              />
+              <p className="soft">点击键盘上的按键会立即保存为该键；按 Esc 设为空白按键（写入 none）。也可以在上面的输入框里直接输入组合键后点「保存」。</p>
+            </div>
+          )}
           {use.pad && (
             <div className="padkeys" role="group" aria-label={t("Controller buttons")}>
               {Object.entries(PADS).map(([b, ps]) => {
@@ -134,7 +167,7 @@ function KeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClose: ()
 const ofHook = (m: ModKeys, k: KeyUse) => m.uid === VICEHOOK && k.origin === "loader" && k.action !== "ViceMenu";
 /** Saved by a mod's script, not a line in a settings file. */
 const ofScript = (k: KeyUse) => k.origin === "settings" && !!k.path?.toLowerCase().endsWith(".json");
-const why = (k: KeyUse) => (ofScript(k) ? t("Change this key in the mod's own menu in the game") : k.origin === "loader" ? t("Switch it at the loader under Your mods") : k.origin === "text" ? t("Palm finds this key only in the description. If it can be changed, then in the mod's own menu in the game.") : t("This key is built into the runner and cannot be changed"));
+const why = (k: KeyUse) => (ofScript(k) ? t("Change this key in the mod's own menu in the game") : k.origin === "loader" ? t("Switch it at the loader under Your mods") : k.origin === "text" ? t("Palm finds this key only in the description. If it can be changed, then in the mod's own menu in the game.") : k.origin === "runner" ? "点击铅笔修改运行器按键" : t("This key is built into the runner and cannot be changed"));
 /** The runner's keys are the game's own controls; they are not switched off here. */
 const canSwitch = (m: ModKeys, k: KeyUse) => k.can && !!m.record && m.uid !== "runner";
 const canEdit = (k: KeyUse, m: ModKeys) => k.editable || ofHook(m, k);
@@ -176,10 +209,60 @@ function HookEdit({ use, onClose }: { use: KeyUse; onClose: () => void }) {
   );
 }
 
+/** The built-in shortcuts of the runner: the manager keeps a custom binding (blank or another key) for them. */
+function RunnerKeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClose: () => void }) {
+  const s = useStore();
+  const [busy, setBusy] = useState(false);
+  const apply = async (key: string | null) => {
+    if (busy) return;
+    setBusy(true);
+    const done = await s.attempt(
+      () => api.keyOverride("runner", use.action, key),
+      key === null ? "已恢复默认按键" : key === "" ? "已设为空白按键" : `已设置为 ${keyLabel(key)}`,
+    );
+    if (done) {
+      onClose();
+      await s.reload();
+    }
+    setBusy(false);
+  };
+  return (
+    <Modal
+      title={`修改运行器快捷键：${mod.name} · ${t(use.action)}`}
+      onClose={onClose}
+      locked={busy}
+      wide
+      glass
+      onEscape={() => void apply("")}
+      foot={
+        <>
+          <Button onClick={() => void apply("")} disabled={busy}>
+            设为空白按键 (Esc)
+          </Button>
+          <Button onClick={() => void apply(null)} disabled={busy}>
+            恢复默认
+          </Button>
+          <Button kind="main" onClick={onClose} disabled={busy}>
+            {t("Close")}
+          </Button>
+        </>
+      }
+    >
+      <p className="soft">
+        当前按键：<kbd>{use.blank ? "空白" : use.key ? keyLabel(use.key) : "未设置"}</kbd>。点击下方模拟键盘上的按键即可修改为对应按键；按 Esc 设为空白按键（不绑定任何键）。
+      </p>
+      <KeyPicker
+        value={use.key}
+        onPick={(key) => {
+          if (!busy) void apply(key);
+        }}
+      />
+    </Modal>
+  );
+}
+
 /** How many keys of one mod show before the rest is asked for. */
 const MOST = 12;
-/** The ones shown at first. Keys that work only in the mod's own menu wait behind "Show more". */
-const first = (m: ModKeys) => m.keys.filter((k) => !k.inside).slice(0, MOST);
 const showMore = (n: number) => tn(n, "Show 1 more key", "Show {n} more keys");
 
 /** How one installed mod is called up in the game: its keys, for the mod's own page. */
@@ -293,6 +376,8 @@ function Keys() {
   // A mod that is the game's controls names a hundred keys; the first ones show until the rest is asked for.
   const [whole, setWhole] = useState<string[]>([]);
   const [withOff, setWithOff] = useState(false);
+  const [query, setQuery] = useState("");
+  const [onlyClash, setOnlyClash] = useState(false);
   // One switched here stays in the list until the page is left, so the switch does not vanish under the mouse.
   const [touched, setTouched] = useState<string[]>([]);
   const mark = (m: ModKeys, k: KeyUse) => `${m.uid}|${k.path}|${k.action}`;
@@ -314,6 +399,20 @@ function Keys() {
   const count = (list: ModKeys[]) => list.reduce((n, m) => n + m.keys.length, 0);
   const idle = count(all) - count(active);
   const list = withOff ? all : active;
+  const q = query.trim().toLowerCase();
+  const isConflict = (k: KeyUse) => !!k.key && !k.off && !k.inside && twice.includes(k.key);
+  const visible = list
+    .map((m) => {
+      const modHit = !q || m.name.toLowerCase().includes(q);
+      const keys = m.keys.filter((k) => {
+        if (onlyClash && !isConflict(k)) return false;
+        if (modHit) return true;
+        return `${k.key} ${keyLabel(k.key)} ${k.action} ${t(k.action)}`.toLowerCase().includes(q);
+      });
+      return { m, keys };
+    })
+    .filter((x) => x.keys.length > 0);
+  const totalShown = visible.reduce((n, x) => n + x.keys.length, 0);
   // The keyboard and the Stream Deck know keys only, not controller buttons or an empty option.
   const pressable = all.map((m) => ({ ...m, keys: m.keys.filter((k) => k.key && !k.pad) }));
   // The switch moves at once and the file is written behind it, one click after the other. Then the list
@@ -352,9 +451,28 @@ function Keys() {
       {idle > 0 && (
         <Button onClick={() => setWithOff(!withOff)}>{withOff ? t("Hide keys that are switched off") : tn(idle, "Show 1 key that is switched off", "Show {n} keys that are switched off")}</Button>
       )}
-      {list.length ? (
+      <div className="keys-tools">
+        <label className="keys-search">
+          <Search size={15} aria-hidden />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索模组、按键或功能…"
+            aria-label="搜索快捷键"
+            spellCheck={false}
+          />
+        </label>
+        <Button kind={onlyClash ? "main" : "plain"} onClick={() => setOnlyClash(!onlyClash)}>
+          {onlyClash ? "仅显示冲突键" : "显示冲突键"}{twice.length > 0 ? ` (${twice.length})` : ""}
+        </Button>
+        <small className="soft">显示 {totalShown} 个快捷键</small>
+      </div>
+      {visible.length ? (
         <ul className="keys-list">
-          {list.map((m) => (
+          {visible.map(({ m, keys }) => {
+            const firstList = keys.filter((k) => !k.inside).slice(0, MOST);
+            const shownKeys = whole.includes(m.uid) ? keys : firstList;
+            return (
             <li key={m.uid} className={m.on ? "" : "dim"}>
               <div className="who">
                 <button type="button" onClick={() => (m.uid === "runner" ? s.go("runners") : m.uid.startsWith("game:") ? s.go("installed", "game") : s.openMod(m.uid))}>
@@ -376,12 +494,13 @@ function Keys() {
                 )}
               </div>
               <ul className="uses">
-                {(whole.includes(m.uid) ? m.keys : first(m)).map((k) => (
-                  <li key={k.key + k.action} className={`${m.on && !k.off && !k.inside && twice.includes(k.key) ? "clash" : ""} ${k.off || k.inside ? "dim" : ""}`}>
-                    <kbd>{k.key ? keyLabel(k.key) : k.off ? "–" : "?"}</kbd>
+                {shownKeys.map((k) => (
+                  <li key={k.action} className={`${m.on && isConflict(k) ? "clash" : ""} ${k.off || k.inside ? "dim" : ""}`}>
+                    <kbd>{k.blank ? "空白" : k.key ? keyLabel(k.key) : k.off ? "–" : "?"}</kbd>
                     <span>
                       {k.origin === "loader" || k.origin === "runner" ? t(k.action) : k.action}
-                      {!k.key && !k.off && ` (${t("empty: the mod may use its own default")})`}
+                      {!k.key && !k.blank && !k.off && ` (${t("empty: the mod may use its own default")})`}
+                      {k.blank && " (已设为空白按键)"}
                       {k.pad && k.key && <span className="ps"> · PlayStation: {onPlayStation(k.key)}</span>}
                       {k.off ? ` (${t("off")})` : k.inside && ` (${t("only inside the mod")})`}
                     </span>
@@ -401,7 +520,7 @@ function Keys() {
                       className="icon"
                       style={k.origin === "text" ? { visibility: "hidden" } : undefined}
                       disabled={!canEdit(k, m) || running}
-                      title={canEdit(k, m) ? t("Change this key") : ofScript(k) ? why(k) : k.origin === "loader" ? t("Change this key in the menu itself") : k.origin === "runner" ? t("This key is built into the runner and cannot be changed") : m.uid === "runner" ? t("Change this key in the runner's own launcher") : t("Palm found this key in the description, not in a settings file, so it cannot change it")}
+                      title={canEdit(k, m) ? t("Change this key") : ofScript(k) ? why(k) : k.origin === "loader" ? t("Change this key in the menu itself") : m.uid === "runner" ? "点击铅笔修改运行器按键" : t("Palm found this key in the description, not in a settings file, so it cannot change it")}
                       aria-label={t("Change the key for {option}", { option: k.action })}
                       onClick={() => setEdit({ mod: m, use: k })}
                     >
@@ -414,29 +533,38 @@ function Keys() {
                       <Switch on={!k.off} disabled={running} label={t("{option} in {name}", { option: t(k.action), name: m.name })} onChange={(on) => flip(m, [k], on, () => api.hookKeys(on, k.action))} />
                     ) : (
                       <i className="no-switch" title={why(k)}>
-                        {k.origin === "runner" ? t("fixed") : k.origin === "text" || ofScript(k) ? t("only in game") : ""}
+                        {k.origin === "runner" ? "可修改" : k.origin === "text" || ofScript(k) ? t("only in game") : ""}
                       </i>
                     )}
                   </li>
                 ))}
-                {m.keys.length > first(m).length && (
+                {keys.length > firstList.length && (
                   <li>
                     <button type="button" className="src-link" aria-expanded={whole.includes(m.uid)} onClick={() => setWhole(whole.includes(m.uid) ? whole.filter((u) => u !== m.uid) : [...whole, m.uid])}>
-                      {whole.includes(m.uid) ? t("Show fewer keys") : showMore(m.keys.length - first(m).length)}
+                      {whole.includes(m.uid) ? t("Show fewer keys") : showMore(keys.length - firstList.length)}
                     </button>
                   </li>
                 )}
               </ul>
             </li>
-          ))}
+            );
+          })}
         </ul>
       ) : (
-        !all.length && <p className="soft">{t("No installed mod names a key.")}</p>
+        query || onlyClash ? <p className="soft">没有匹配的快捷键。</p> : !all.length && <p className="soft">{t("No installed mod names a key.")}</p>
       )}
       </section>
       <Keyboard all={[...pressable, ...own(now)]} shared={twice} canEdit={(k, m) => canEdit(k, m) && !running} onEdit={(mod, use) => setEdit({ mod, use })} />
       <StreamDeck all={[...pressable, ...own(now)]} />
-      {edit && (ofHook(edit.mod, edit.use) ? <HookEdit use={edit.use} onClose={() => setEdit(null)} /> : <KeyEdit mod={edit.mod} use={edit.use} onClose={() => setEdit(null)} />)}
+      {edit && (
+        edit.mod.uid === "runner" && edit.use.origin === "runner" ? (
+          <RunnerKeyEdit mod={edit.mod} use={edit.use} onClose={() => setEdit(null)} />
+        ) : ofHook(edit.mod, edit.use) ? (
+          <HookEdit use={edit.use} onClose={() => setEdit(null)} />
+        ) : (
+          <KeyEdit mod={edit.mod} use={edit.use} onClose={() => setEdit(null)} />
+        )
+      )}
       {file && (
         <Options
           id={file.mod.record!}

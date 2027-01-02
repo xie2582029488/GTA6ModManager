@@ -2863,6 +2863,8 @@ pub struct KeyUse {
     pub can: bool,
     /// Palm knows what to write to switch it on again.
     pub back: bool,
+    /// The user set this key to blank (no key bound) in the manager.
+    pub blank: bool,
 }
 
 /// What Palm switched off: by settings file and option, the value before and the one Palm wrote.
@@ -2875,6 +2877,14 @@ impl App {
     /// A missing or damaged file only means that Palm asks for the key when one is switched on again.
     fn keys_off(&self) -> KeysOff {
         fs::read(self.keys_off_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    fn key_overrides_file(&self) -> PathBuf {
+        self.data.join("key-overrides.json")
+    }
+    /// Manager-side key overrides, mostly for the runner's built-in shortcuts. `""` means a blank key.
+    fn key_overrides(&self) -> BTreeMap<String, String> {
+        fs::read(self.key_overrides_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
     /// The README as an earlier look at the mod's page left it in the cache. Nothing is fetched here.
@@ -2930,6 +2940,25 @@ impl App {
 }
 
 /// Keys and controller buttons of one mod, off or on again. `uses`: settings file and option of each.
+/// Change or clear a manager-side key override. `key`: `Some("")` sets a blank key, `None` restores the default.
+#[tauri::command(async)]
+fn key_override(s: Tauri<App>, uid: String, action: String, key: Option<String>) -> Res<()> {
+    if uid != RUNNER {
+        return Err("Only the runner's keys are changed here.".into());
+    }
+    let mark = format!("{uid}\u{1}{action}");
+    let mut all = s.key_overrides();
+    match key {
+        Some(k) => {
+            all.insert(mark, k.trim().to_string());
+        }
+        None => {
+            all.remove(&mark);
+        }
+    }
+    crate::fsx::write_json(&s.key_overrides_file(), &all).map_err(text)
+}
+
 #[tauri::command]
 async fn keys_switch(app: AppHandle, id: String, uses: Vec<(PathBuf, String)>, on: bool) -> Res<()> {
     work(app, "Switching keys of a mod", move |s| s.switch_keys(&id, &uses, on)).await
@@ -3163,6 +3192,7 @@ pub(crate) fn keybindings_now(s: &App) -> Result<Vec<ModKeys>> {
                     pad: k.pad,
                     can: k.can && (editable || script && (!k.off || back)) && !off && !loader,
                     back,
+                    blank: false,
                 }
             }));
         }
@@ -3216,18 +3246,24 @@ pub(crate) fn keybindings_now(s: &App) -> Result<Vec<ModKeys>> {
             runnerkeys::chosen(&mut found.keys, &text);
         }
         let name = found.file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let overrides = s.key_overrides();
         let keys: Vec<KeyUse> = found
             .keys
             .into_iter()
-            .map(|k| KeyUse {
-                key: k.key,
-                action: k.action,
-                origin: if k.built_in { "runner" } else { "settings" },
-                file: name.clone().filter(|_| !k.built_in),
-                path: found.file.clone().filter(|_| !k.built_in),
-                editable: !k.built_in && !found.locked,
-                off: k.off,
-                ..Default::default()
+            .map(|k| {
+                let mark = format!("{RUNNER}\u{1}{}", k.action);
+                let over = overrides.get(&mark);
+                KeyUse {
+                    key: over.cloned().unwrap_or(k.key),
+                    action: k.action,
+                    origin: if k.built_in { "runner" } else { "settings" },
+                    file: name.clone().filter(|_| !k.built_in),
+                    path: found.file.clone().filter(|_| !k.built_in),
+                    editable: k.built_in || !found.locked,
+                    off: k.off,
+                    blank: over.is_some_and(|v| v.is_empty()),
+                    ..Default::default()
+                }
             })
             .collect();
         if !keys.is_empty() || found.idle {
@@ -5622,7 +5658,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             boot, dismiss_notice, save_settings, allow_program, find_folders, catalogue, catalogue_kept, verify_listings, releases, readme, pictures, precheck, translate_text, translate_many, translate_probe, mcp_clients, mcp_connect, mcp_disconnect, add_link, remove_link,
             download, site_open, site_close, site_say, site_pick, list_downloads, download_action, download_verify, prepare, choose, discard, install, installed, still_works, uninstall_preview,
-            uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, keys_switch, keys_in_game, keyboard, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
+            uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, key_override, keys_switch, keys_in_game, keyboard, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
             purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, defender_update, open_protection_history, restart_app, reveal,
             start_game, save_list, save_now, save_restore, save_forget, mod_sets, set_action, hunt_state, hunt_action, last_crash, undo_since, last_played,
             options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, warnings_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
