@@ -167,7 +167,7 @@ function KeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClose: ()
 const ofHook = (m: ModKeys, k: KeyUse) => m.uid === VICEHOOK && k.origin === "loader" && k.action !== "ViceMenu";
 /** Saved by a mod's script, not a line in a settings file. */
 const ofScript = (k: KeyUse) => k.origin === "settings" && !!k.path?.toLowerCase().endsWith(".json");
-const why = (k: KeyUse) => (ofScript(k) ? t("Change this key in the mod's own menu in the game") : k.origin === "loader" ? t("Switch it at the loader under Your mods") : k.origin === "text" ? t("Palm finds this key only in the description. If it can be changed, then in the mod's own menu in the game.") : k.origin === "runner" ? "点击铅笔修改运行器按键" : t("This key is built into the runner and cannot be changed"));
+const why = (k: KeyUse) => (ofScript(k) ? t("Change this key in the mod's own menu in the game") : k.origin === "loader" ? t("Switch it at the loader under Your mods") : k.origin === "text" ? t("Palm finds this key only in the description. If it can be changed, then in the mod's own menu in the game.") : k.origin === "runner" ? "点击铅笔修改启动器按键" : t("This key is built into the runner and cannot be changed"));
 /** The runner's keys are the game's own controls; they are not switched off here. */
 const canSwitch = (m: ModKeys, k: KeyUse) => k.can && !!m.record && m.uid !== "runner";
 const canEdit = (k: KeyUse, m: ModKeys) => k.editable || ofHook(m, k);
@@ -228,7 +228,7 @@ function RunnerKeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClo
   };
   return (
     <Modal
-      title={`修改运行器快捷键：${mod.name} · ${t(use.action)}`}
+      title={`修改启动器快捷键：${mod.name} · ${t(use.action)}`}
       onClose={onClose}
       locked={busy}
       wide
@@ -520,7 +520,7 @@ function Keys() {
                       className="icon"
                       style={k.origin === "text" ? { visibility: "hidden" } : undefined}
                       disabled={!canEdit(k, m) || running}
-                      title={canEdit(k, m) ? t("Change this key") : ofScript(k) ? why(k) : k.origin === "loader" ? t("Change this key in the menu itself") : m.uid === "runner" ? "点击铅笔修改运行器按键" : t("Palm found this key in the description, not in a settings file, so it cannot change it")}
+                      title={canEdit(k, m) ? t("Change this key") : ofScript(k) ? why(k) : k.origin === "loader" ? t("Change this key in the menu itself") : m.uid === "runner" ? "点击铅笔修改启动器按键" : t("Palm found this key in the description, not in a settings file, so it cannot change it")}
                       aria-label={t("Change the key for {option}", { option: k.action })}
                       onClick={() => setEdit({ mod: m, use: k })}
                     >
