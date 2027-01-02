@@ -1,16 +1,25 @@
 # GTA6 模组管理器
 
-面向 GTA VI PC 启动器（Tequila、Suspect、Shadder、LMB、Vodka Continued 等）的模组管理器：找模组、对照你的环境做检查、一键安装、管理按键与更新。
+面向 GTA VI PC 启动器（Tequila、CNF / LarpCity、Suspect、Shadder、LMB、Vodka Continued 等）的模组管理器：找模组、对照你的环境做检查、一键安装、管理按键与更新。
 
-![GTA6 模组管理器主页](docs/readme/v0.6.4-home.png)
+![GTA6 模组管理器主页](docs/readme/v2.7.6-home.png)
 
 - **作者**：孤独的狼
 - **QQ 群**：**1140207081**（GTA6 模组管理器交流群）
-- **版本**：2.7.2（完整更新日志见 [CHANGELOG.md](CHANGELOG.md)，软件内「更新日志」同步显示）
+- **版本**：2.7.6（完整更新日志见 [CHANGELOG.md](CHANGELOG.md)，软件内「更新日志」同步显示）
 - **许可**：MIT（见 [LICENSE](LICENSE)）
 - **仓库**：<https://github.com/xie2582029488/GTA6ModManager>
 
-> 当前进度：2.7.2 已更新源码（Vre+ 改为读取站点全量 1580 条列表；备份、缓存、翻译、报告与日志等数据默认迁到 GTA6ModManager.exe 同目录的 Data，升级自动迁移旧数据；版本号规则改为每项功能/修复 +0.0.1 叠加；安装包待发布）。从 0.9.0 起提供 **Windows 安装包（NSIS）与自动更新**，到 [Releases](https://github.com/xie2582029488/GTA6ModManager/releases) 下载安装包即可；已安装的旧版本启动时会检查本仓库的 Release 并自动提示更新（自动更新默认开启）。
+> 当前进度：**2.7.6 已发布**（新增 CNF / LarpCity 启动器适配并部署 Americas Launcher CNF v2.5.5 + LarpCity v1.4.4；新增装逼网 zbfgta6.cn 模组来源；设置 → 关于新增 QQ 邮箱反馈 2582029488@qq.com；龙舌兰更新到 v2.0.0 并修复 v2 native VISE 镜像误报）。从 0.9.0 起提供 **Windows 安装包（NSIS）与自动更新**，到 [Releases](https://github.com/xie2582029488/GTA6ModManager/releases) 下载安装包即可；已安装的旧版本启动时会检查本仓库的 Release 并自动提示更新（自动更新默认开启）。
+
+## 支持的启动器
+
+- **Tequila（龙舌兰）**：已适配 **v2.0.0**（Native-only，Classic 可用 2.0.0-legacy）；v2 会把根目录的 VISE 同步到 `native\`，管理器仅在根目录没有 VISE 而只有 `native\vise_core.dll` 时才提示冲突。
+- **CNF / LarpCity**：新增适配，识别 `Larp\bin\larp.exe` 引擎、`Larp\mods` 模组、`Larp\bin` 下的 VISE、`larpcity-launcher.exe` / `series-x.cmd` / `configure.cmd` 等标记；本机已部署 `CNF启动器\americas-launcher-v2.5.5.exe` 与 `CNF启动器\LarpCity-v1.4.4`。
+- **Suspect**：兼容到 v3.3.1（`versions\vX\suspect-classic.exe` / `native\suspect-native.exe` 自动跟随）。
+- **Vodka Continued**：兼容 1.1.5（含 1.1.6-beta.1）。
+- **LMB**：兼容 v0.9.1（`larp-launcher.exe` + 根目录 `larp.exe` / 旧 `bin` 布局）。
+- **Shadder**：兼容 v10 / v11 引擎（`engine\shadder-v11-engine.exe`）。
 
 ## QQ 交流群
 
@@ -28,7 +37,7 @@
 ## 功能一览
 
 ### 模组市场与模组来源
-- 内置 **PortWatch、GitHub、GTA6-Mods.io、GTA6-Mods.fr、GTAHub、aVIary、LibertyCity、ViceMods、Vre+（vreone.cn，中文模组社区 vre+）、GTA6Mods.cn、SixMods** 11 个模组来源；保留分类、适用启动器、前置与冲突信息。
+- 内置 **PortWatch、GitHub、GTA6-Mods.io、GTA6-Mods.fr、GTAHub、aVIary、LibertyCity、ViceMods、Vre+（vreone.cn，中文模组社区 vre+）、装逼网 ZBFGTA6（zbfgta6.cn，站点 695 条、去重后约 693 个中文模组，夸克/百度网盘手动下载）、GTA6Mods.cn、SixMods** 12 个模组来源；保留分类、适用启动器、前置与冲突信息。
 - **自定义来源**：设置 → 模组来源 → 添加来源，填名称和 JSON 地址即可接入自己的模组列表。
 - 来源默认 **每 1 小时** 自动重读；可在来源页把读取间隔改为 15 分钟 / 30 分钟 / 1 小时 / 2 小时 / 6 小时 / 12 小时 / 每天，改完立即生效。
 - **慢源自动择优**：上次真实读取超过 8 秒的来源在自动刷新时直接走本地缓存，不拖慢其它来源，并标出「慢源 / 已用缓存」。
@@ -37,6 +46,7 @@
 - **玩家上传模组包**：模组包编辑器完成编辑后点击「上传到 GTA6ModManager 仓库」，会把投稿 JSON 保存到本机并打开预填好的 GitHub Issue；GitHub Actions 自动校验正文 JSON、写入 `docs/modpacks/user-packs/` 并更新索引，审核结果会在 Issue 下回复，随后所有玩家都能在预览里看到。投稿 JSON 过长时按提示把本机 `<ID>.json` 拖到 Issue 评论区由作者合并。
 - 模组包预览中的模组名（依赖、安装清单、历史变更）与修改按键页的模组名自动显示中文译名；**模组包名称与简介**也支持实时翻译；发布模组包前必须登录 GitHub 账号。
 - **反馈与建议直达作者仓库**：「建议新功能」「反馈问题」「崩溃报告」统一提交到作者「孤独的狼」的 GitHub 仓库 Issues（`xie2582029488/GTA6ModManager`），不再依赖原项目 Palm 的服务器；本机在侧栏「反馈记录」保留提交历史与报告 zip，可在 Issue 里作为附件上传。
+- **QQ 邮箱反馈**：设置 → 关于 → 建议新功能新增「QQ 邮箱反馈」按钮，点击自动打开 QQ 邮箱写信页面并预填收件人 **2582029488@qq.com**。
 
 ### 实时翻译（14 个引擎）
 - 模组名称、简介、版本与文件（改动说明）、检查页条目都支持实时翻译成中文。
@@ -45,7 +55,7 @@
 
 ### 安装、卸载与改键
 - 模组一键安装 / 一键卸载，可单独启用或禁用模组。
-- 改键：显示每个模组的按键说明、实时冲突预检、按键录制与写回配置；「修改按键」页提供键盘热力图（含右侧数字小键盘与完整鼠标：左/右/中键、滚轮上/下、侧键 4/5），双击或长按 520ms 进入修改；修改弹窗支持点击选键、长按 420ms 拖动到目标按键/鼠标键松手、空白处按住拖动平移键盘，Esc 设为空白键；快捷键键盘支持长按已绑定按键拖到另一个按键松手直接改键；标记「仅限游戏内」的按键也可通过管理器按键覆盖修改；支持搜索模组/按键/功能与「显示冲突键」筛选；启动器内置快捷键也可修改或恢复默认；模组名与按键说明显示中文译名并缓存。
+- 改键：显示每个模组的按键说明、实时冲突预检、按键录制与写回配置；「修改按键」页提供键盘热力图（含右侧数字小键盘与完整鼠标：左/右/中键、滚轮上/下、侧键 4/5），双击或长按 520ms 进入修改；修改弹窗支持点击选键、长按 420ms 拖动到目标按键/鼠标键松手、空白处按住拖动平移键盘，Esc 设为空白键；快捷键键盘支持长按已绑定按键拖到另一个按键松手直接改键；标记「仅限游戏内」的按键保持只读（需在游戏内模组菜单中修改）；支持搜索模组/按键/功能与「显示冲突键」筛选；启动器内置快捷键也可修改或恢复默认；模组名与按键说明显示中文译名并缓存。
 - 模组设置页：配置表单的选项名、分组标题与字段提示实时翻译成中文，底部保留原配置键名对照，不改变配置文件内容。
 - 下载页与「你的模组」页显示模组市场翻译后的中文名；实时翻译失败会自动重试，不把未翻译结果永久缓存。
 - 前置依赖检测与冲突检测；一键关闭全部模组、保存为组合。
@@ -146,7 +156,7 @@ npm i --no-save @resvg/resvg-js
 node scripts/make-icons.mjs        # 生成 src-tauri/icons 下的 png / ico / icns
 ```
 
-数据目录：`%APPDATA%\app.gta6modmanager`（为兼容旧数据保留原目录名）。
+数据目录：默认在 `GTA6ModManager.exe` 同目录的 `Data`（设置、安装记录、备份、缓存、翻译记忆、报告与日志都在这里）；首次启动会自动从旧的 `%APPDATA%\app.gta6modmanager` 迁移，`PALM_DATA` 环境变量仍可覆盖。
 
 ## 目录结构（主要）
 
@@ -194,6 +204,7 @@ src-tauri/
 
 | 版本 | 内容 |
 |---|---|
+| [2.7.6](CHANGELOG.md#276---2027-01-02) | 新增 CNF / LarpCity 启动器适配并部署 Americas Launcher CNF v2.5.5 + LarpCity v1.4.4；新增装逼网 zbfgta6.cn 模组来源（站点 695 条、去重后约 693 个，默认开启）；设置 → 关于新增 QQ 邮箱反馈 2582029488@qq.com；龙舌兰更新到 v2.0.0 并修复 native VISE 镜像误报；核对 Suspect v3.3.1 / Vodka Continued 1.1.5 / LMB v0.9.1 / Shadder 无需额外适配 |
 | [2.7.2](CHANGELOG.md#272---2027-01-02) | 修复 Vre+ 只显示 891 个模组：改读站点完整在线列表 `api/mod-list433`（1560 + 20 = 1580 条），补全封面/分类/作者/版本/页面入口并放宽首次读取超时；默认数据目录迁到 `GTA6ModManager.exe` 同目录 `Data`（备份、图片与来源缓存、翻译缓存与术语表/手工译文、报告草稿、运行日志及设置/安装记录统一存放），首次升级自动迁移旧数据并重写绝对路径；版本号规则改为每项功能/修复 +0.0.1 |
 | [2.7.0](CHANGELOG.md#270---2027-01-02) | 模组市场每个来源 25 秒总超时与慢源缓存 8 秒；部分来源失败仍保存目录缓存并合并旧数据；内置 1200 条兜底模组快照与失败重试；修复 Vre+ 被跨来源去重误删（891 个模组完整显示）；所有模组来源默认开启；设置 → 关于新增卸载程序应用（可选删除设置/缓存/默认 Downloads）；默认下载目录改为管理器目录 Downloads；反馈记录页新增清除按钮；界面缩放新增自动模式、默认缩放改 90%；自动更新默认开启；修复导出个人资料包无效（补充 dialog:allow-save 权限）；修复放大界面时左下侧栏被裁切（侧栏主菜单独立滚动、底部固定显示） |
 | [2.4.1](CHANGELOG.md#241---2027-01-02) | 模组翻译预览/逐条修正、翻译记忆增量重译、Lua 长字符串与转义；服务器收藏/筛选/详情翻译/FasterMP 本机检测启动；按键冲突一键推荐修复/只看可修改/方案分享码/仅限游戏内快捷入口；前端按页拆包、列表分页、扫描缓存、批量更新队列与失败自动回滚、下载稳定性说明；AI 上下文自动压缩、执行计划确认、按工具细分权限 |

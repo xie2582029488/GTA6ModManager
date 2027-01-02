@@ -16,6 +16,7 @@ pub mod jsonlist;
 mod portwatch;
 pub mod said;
 mod twins;
+pub mod zbfgta6;
 
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -158,6 +159,7 @@ pub fn all() -> Vec<Box<dyn Source>> {
         Box::new(boards::LibertyCity),
         Box::new(boards::ViceMods),
         Box::new(jsonlist::Vreone),
+        Box::new(zbfgta6::ZbfGta6),
     ]
 }
 
@@ -195,7 +197,7 @@ pub fn tool(m: &ModInfo) -> Option<&'static str> {
 
 /// A site with GTA VI mod pages of its own. GitHub search finds any repository, and a pasted link anything.
 pub fn is_mod_site(id: &str) -> bool {
-    ["portwatch", "gta6mods", "gta6modscn", "sixmods", "gta6modsfr", aviary::ID, boards::LIBERTY, boards::VICE, jsonlist::VREONE].contains(&id) || id.starts_with(jsonlist::CUSTOM)
+    ["portwatch", "gta6mods", "gta6modscn", "sixmods", "gta6modsfr", aviary::ID, boards::LIBERTY, boards::VICE, jsonlist::VREONE, zbfgta6::ID].contains(&id) || id.starts_with(jsonlist::CUSTOM)
 }
 
 /// Whether `page` is where the site lists the mod with this uid. For sites whose uids are not a repository.
@@ -210,13 +212,14 @@ pub fn is_page_of(uid: &str, page: &str) -> bool {
         // Its addresses go on with the mod's name, which can change.
         boards::LIBERTY => page.strip_prefix(boards::LIBERTY_LIST).and_then(|p| p.split_once('-')).is_some_and(|(n, _)| n == name),
         boards::VICE => page.strip_prefix(boards::VICE_LIST).and_then(|p| p.strip_prefix('/')) == Some(name),
+        zbfgta6::ID => page.strip_prefix("https://www.zbfgta6.cn/mods/").and_then(|p| p.strip_suffix('/')) == Some(name),
         _ => false,
     }
 }
 
 /// Lists its mods without a repository; only a person may download the files there.
 pub fn by_hand(id: &str) -> bool {
-    [gta6mods::ID, gta6modscn::ID, sixmods::ID, gta6modsfr::ID, boards::LIBERTY, boards::VICE, jsonlist::VREONE].contains(&id) || id.starts_with(jsonlist::CUSTOM)
+    [gta6mods::ID, gta6modscn::ID, sixmods::ID, gta6modsfr::ID, boards::LIBERTY, boards::VICE, jsonlist::VREONE, zbfgta6::ID].contains(&id) || id.starts_with(jsonlist::CUSTOM)
 }
 
 /// What the page of a mod without a repository says, for the sites whose description is there.
@@ -230,6 +233,7 @@ pub async fn page(net: &Net, m: &ModInfo, fresh: bool) -> Option<Result<gta6mods
         boards::LIBERTY | boards::VICE => Some(boards::page(net, m, fresh).await),
         aviary::ID => Some(aviary::page(net, m, fresh).await),
         id if id == jsonlist::VREONE || id.starts_with(jsonlist::CUSTOM) => Some(jsonlist::page(net, m, fresh).await),
+        zbfgta6::ID => Some(zbfgta6::page(net, m, fresh).await),
         _ => None,
     }
 }

@@ -5,7 +5,7 @@ import type { Target } from "./install";
 import { en, t, tn } from "./i18n";
 
 /** The runners a pack can be made for. As in modpacks/worker.js. */
-export const PACK_RUNNERS = ["Vodka", "Shadder", "LMB", "Suspect", "Vodka Continued", "Tequila"];
+export const PACK_RUNNERS = ["Vodka", "Shadder", "LMB", "Suspect", "Vodka Continued", "Tequila", "CNF"];
 
 export const INTENSITY: Record<string, { name: string; about: string; bars: number }> = {
   light: { name: en("Lightweight"), about: en("Hardly any effect on performance. Fine for every PC that runs the game."), bars: 1 },

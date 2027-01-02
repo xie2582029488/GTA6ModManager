@@ -39,6 +39,7 @@ pub fn find(chosen: Option<&Path>, r: &Runner, cfg: Option<&LauncherConfig>, loc
         None if r.name == runner::LMB => runner::lmb_home(&r.dir).map(|d| d.join(LMB)).filter(|p| p.is_file()),
         // Suspect's launcher can be anywhere, so only the user's choice says where.
         None if r.name == runner::SUSPECT => None,
+        None if r.name == runner::CNF => runner::cnf_home(&r.dir).map(|h| h.join(runner::CNF_LAUNCHER)).filter(|p| p.is_file()),
         None => Some(r.dir.join(runner::own_launcher(&r.name).unwrap_or(VODKA))).filter(|p| p.is_file()),
     }?;
     let file = path.file_name()?.to_string_lossy().into_owned();
@@ -58,6 +59,7 @@ fn name(file: &str) -> String {
         runner::CONTINUED_LAUNCHER => "Vodka Continued's launcher".into(),
         "tequila-launcher.exe" => "Tequila's launcher".into(),
         LMB => "LMB's launcher".into(),
+        runner::CNF_LAUNCHER => "CNF's launcher".into(),
         n if runner::is_suspect_launcher(Path::new(n)) => "Suspect's launcher".into(),
         "americaslauncher.exe" => "AmericasLauncher".into(),
         _ => file[..file.len() - 4].into(),
@@ -147,6 +149,16 @@ mod tests {
         fs::write(r.dir.join("launcher-config.json"), r#"{"paths":{"larpExe":""}}"#).unwrap();
         let l = find(None, &r, runner::config_for(&exe, t.path()).as_ref(), t.path(), None).unwrap();
         assert_eq!((l.name.as_str(), l.direct), ("Tequila's launcher", true));
+    }
+
+    #[test]
+    fn cnf_plays_through_its_larpcity_launcher_when_present() {
+        let (t, exe, launcher) = runner::tests::cnf_fixture();
+        let r = runner::inspect(&exe, None, None).unwrap();
+        let l = find(None, &r, None, t.path(), None).unwrap();
+        assert_eq!((l.name.as_str(), l.direct, &l.path), ("CNF's launcher", false, &launcher));
+        fs::remove_file(&launcher).unwrap();
+        assert_eq!(find(None, &r, None, t.path(), None), None);
     }
 
     #[test]

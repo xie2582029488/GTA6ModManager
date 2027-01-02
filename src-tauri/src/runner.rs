@@ -138,9 +138,24 @@ pub fn version_of(exe: &Path) -> Option<String> {
     match kind(exe) {
         Some(LMB) => lmb_version(dir),
         Some(SUSPECT) => return suspect_version(dir),
+        Some(CNF) => cnf_version(dir),
         _ => None,
     }
     .or_else(|| version(dir))
+}
+
+fn cnf_version(dir: &Path) -> Option<String> {
+    let home = cnf_home(dir)?;
+    let re = regex::Regex::new(r"v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)").ok()?;
+    for file in ["CHANGELOG.md", "changelog.md", "VERSION", "version.txt"] {
+        if let Ok(t) = fs::read_to_string(home.join(file))
+            && let Some(c) = re.captures(&t)
+        {
+            return Some(c[1].to_string());
+        }
+    }
+    let json: Value = fsx::read_json(&home.join("bin").join("version.json")).unwrap_or_default();
+    json["version"].as_str().map(|v| v.trim_start_matches('v').to_string()).filter(|v| !v.is_empty())
 }
 
 /// "Vodka", "Vodka Continued", "Tequila", "Shadder", "LMB" or "Suspect" from the exe's own name and place, even when the file is gone.
@@ -154,6 +169,8 @@ pub fn kind(exe: &Path) -> Option<&'static str> {
         Some("Shadder")
     } else if n.starts_with("larp") && is_runner_name(&n) && lmb_home(exe.parent()?).is_some() {
         Some(LMB)
+    } else if n == "larp.exe" && cnf_from_bin(exe.parent()?).is_some() {
+        Some(CNF)
     } else if is_suspect_name(&n) && is_runner_name(&n) {
         Some(SUSPECT)
     } else {
@@ -297,6 +314,9 @@ fn suspect_version(dir: &Path) -> Option<String> {
 pub fn picked(exe: PathBuf, local: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
     if !is_suspect_launcher(&exe) {
         let known = known_as(exe.clone());
+        if exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(CNF_LAUNCHER)) {
+            ensure!(known != exe, "CNF's game engine is not in bin\\larp.exe yet. Open Americas Launcher / CNF's launcher once to install the CNF runner, then choose it again.");
+        }
         if let Some((name, program, _)) = LIKE_VODKA.iter().find(|l| kind(&known) == Some(l.0)) {
             ensure!(known == exe || there(&known), "{program} is not beside this launcher. Extract the whole {name} download into one folder, then choose the launcher again.");
         }
@@ -329,6 +349,10 @@ pub const CONTINUED_LAUNCHER: &str = "vodka-continued-launcher.exe";
 /// Built on Vodka and VK, with Vodka's layout and launcher settings. Its second engine, Native, loads the same
 /// `mods` folder and the VISE beside `tequila.exe`, so one copy of each mod serves both.
 pub const TEQUILA: &str = "Tequila";
+/// CNF / LarpCity. The engine is `Larp\bin\larp.exe`, the game mods sit in `Larp\mods`, and
+/// VISE lives beside the engine in `Larp\bin`. Its launcher, when present, is in `Larp\`.
+pub const CNF: &str = "CNF";
+pub const CNF_LAUNCHER: &str = "larpcity-launcher.exe";
 /// Runners with a launcher like Vodka's beside them: name, program, launcher.
 const LIKE_VODKA: [(&str, &str, &str); 2] = [(CONTINUED, CONTINUED_EXE, CONTINUED_LAUNCHER), (TEQUILA, "tequila.exe", "tequila-launcher.exe")];
 
@@ -341,6 +365,21 @@ pub fn own_launcher(runner: &str) -> Option<&'static str> {
 fn tequila_off(dir: &Path, mods: &[PathBuf]) -> bool {
     let library: Value = fsx::read_json(&dir.join("ModLibrary").join("state.json")).unwrap_or_default();
     library["safe"] == true || library["active"] == "Vanilla" || mods.iter().any(|d| d.join("all-off.txt").is_file())
+}
+
+/// CNF's home is the folder above `bin`, holding `mods`, `data` and optionally the launcher.
+/// For an exe in `bin`, the folder must look like LarpCity rather than LMB's old `bin`.
+fn cnf_from_bin(dir: &Path) -> Option<PathBuf> {
+    let home = dir.parent().filter(|_| dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")))?;
+    let marker = [CNF_LAUNCHER, "series-x.cmd", "series-s.cmd", "configure.cmd", "launch.cmd"].iter().any(|f| home.join(f).is_file());
+    (marker || home.file_name().is_some_and(|n| n.eq_ignore_ascii_case("larp"))).then(|| home.to_path_buf())
+}
+
+pub fn cnf_home(dir: &Path) -> Option<PathBuf> {
+    if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("bin")) {
+        return cnf_from_bin(dir);
+    }
+    dir.join("bin").join("larp.exe").is_file().then(|| dir.to_path_buf())
 }
 
 pub const LMB_LAUNCHER: &str = "larp-launcher.exe";
@@ -380,6 +419,11 @@ fn second_renderer(exe: &Path) -> Option<PathBuf> {
 /// The engine that runs when this one is chosen. For anything of LMB, also its launcher, that is the one the launcher starts.
 pub fn known_as(exe: PathBuf) -> PathBuf {
     let name = exe.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if name == CNF_LAUNCHER {
+        if let Some(engine) = exe.parent().and_then(cnf_home).map(|h| h.join("bin").join("larp.exe")).filter(|e| e.is_file()) {
+            return engine;
+        }
+    }
     if let Some((_, program, _)) = LIKE_VODKA.iter().find(|l| l.2 == name) {
         return exe.with_file_name(program);
     }
@@ -421,6 +465,7 @@ pub fn names_own(runner: &str, file: &str) -> bool {
         CONTINUED => file.to_ascii_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), "").contains("vodkacontinued"),
         TEQUILA => file.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "tequila"),
         SUSPECT => file.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).any(|w| ["suspect", "victorysuspect"].contains(&w)),
+        CNF => file.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).any(|w| ["cnf", "larpcity"].contains(&w)),
         _ => false,
     }
 }
@@ -525,9 +570,10 @@ pub fn validate_exe(exe: &Path) -> Result<PathBuf> {
         "That is Shadder's launcher. Choose engine\\shadder-v11-engine.exe in the same folder instead."
     );
     ensure!(!name.eq_ignore_ascii_case(LMB_LAUNCHER), "That is LMB's launcher. Choose larp.exe in the bin folder beside it instead.");
+    ensure!(!name.eq_ignore_ascii_case(CNF_LAUNCHER), "That is CNF's launcher. Choose larp.exe in the Larp\\bin folder beside it instead.");
     ensure!(
         is_runner_name(name),
-        "{name} is not a supported runner. Choose Shadder's engine program, larp-launcher.exe, vodka-continued.exe, tequila.exe or Suspect's launcher."
+        "{name} is not a supported runner. Choose Shadder's engine program, larp-launcher.exe, larp.exe (CNF), vodka-continued.exe, tequila.exe or Suspect's launcher."
     );
     ensure!(there(exe) || !(kind(exe) == Some(LMB) && exe.parent().and_then(lmb_home).is_some_and(|h| h.join(LMB_LAUNCHER).is_file())), NOT_SET_UP);
     ensure!(there(exe), "{} does not exist or cannot be opened", exe.display());
@@ -736,7 +782,9 @@ pub fn inspect(exe: &Path, extra: Option<&Path>, launcher: Option<&LauncherConfi
     }
     let dir = validate_exe(exe)?;
     let mut warnings = Vec::new();
-    let default = dir.join("mods");
+    let cnf = kind(exe) == Some(CNF);
+    let cnf_home = cnf.then(|| cnf_home(&dir)).flatten();
+    let default = cnf_home.as_ref().map_or_else(|| dir.join("mods"), |h| h.join("mods"));
     let suspect = (kind(exe) == Some(SUSPECT)).then(|| suspect_home(&dir));
     let home = kind(exe).filter(|k| *k == LMB).and_then(|_| lmb_home(&dir));
     let lmb = home.as_deref().map(lmb_config);
@@ -750,6 +798,9 @@ pub fn inspect(exe: &Path, extra: Option<&Path>, launcher: Option<&LauncherConfi
     // LMB reads the `mods` one folder above its engine first. For the one beside its launcher that is outside LMB.
     if home.as_ref().is_some_and(|h| same_path(h, &dir)) {
         native_dirs.splice(0..0, dir.parent().map(|d| d.join("mods")).filter(|d| d.is_dir()));
+    }
+    if cnf && let Some(local) = env::var_os("LOCALAPPDATA").map(PathBuf::from).map(|l| l.join("larp").join("mods")).filter(|d| d.is_dir() && !same_path(d, &default)) {
+        native_dirs.push(local);
     }
     if let Some(h) = &suspect {
         native_dirs.push(h.join("versions").join("mods"));
@@ -799,7 +850,9 @@ pub fn inspect(exe: &Path, extra: Option<&Path>, launcher: Option<&LauncherConfi
         None => suspect.as_ref().map_or(default, |h| h.join("mods")),
     };
     let tequila = kind(exe) == Some(TEQUILA);
-    if tequila && dir.join("native").join("vise_core.dll").is_file() {
+    // Tequila 2 mirrors the root VISE into native\ on Play; that copy is ours and is fine. Only a
+    // native VISE with no VISE at the root is the launcher's own and wins over Palm's mods.
+    if tequila && dir.join("native").join("vise_core.dll").is_file() && !dir.join("vise_core.dll").is_file() {
         warnings.push("Tequila's launcher has put a VISE of its own into the native folder. Its Native engine then uses that one and does not load the VISE mods Palm installs. Turn VISE off in Tequila's launcher and install it with Palm.".into());
     }
     // Suspect's launcher takes every SUSPECT_ variable of Windows away before it starts the game, so none counts.
@@ -822,7 +875,7 @@ pub fn inspect(exe: &Path, extra: Option<&Path>, launcher: Option<&LauncherConfi
     Ok(Runner {
         is_vodka: name.starts_with("vodka"),
         name: kind(exe).map_or_else(|| name.trim_end_matches(".exe").into(), Into::into),
-        data_dir: if shadder { shadder_data(&dir) } else { suspect.as_ref().map(|h| if is_suspect_native(exe) { h.join("native").join("home").join("data") } else { h.join("data") }).or(lmb.and_then(|l| l.data)) },
+        data_dir: if shadder { shadder_data(&dir) } else { suspect.as_ref().map(|h| if is_suspect_native(exe) { h.join("native").join("home").join("data") } else { h.join("data") }).or(lmb.and_then(|l| l.data)).or_else(|| cnf_home.as_ref().map(|h| h.join("data"))) },
         test: is_test_build(exe, version.as_deref()),
         version,
         vicehook_native: native_dirs.iter().any(|d| d.join("ViceHook.dll").is_file()),
@@ -1583,6 +1636,38 @@ pub mod tests {
         assert!(names_own(CONTINUED, "Mod-Vodka_Continued-1.0.zip") && !names_own(CONTINUED, "Mod-vodka.zip"));
     }
 
+    /// LarpCity / CNF: engine and VISE in Larp\bin, game mods in Larp\mods.
+    pub fn cnf_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().join("Larp");
+        let bin = home.join("bin");
+        fs::create_dir_all(bin.join("plugins")).unwrap();
+        fs::create_dir_all(bin.join("scripts")).unwrap();
+        fs::create_dir_all(home.join("mods")).unwrap();
+        let exe = bin.join("larp.exe");
+        let launcher = home.join(CNF_LAUNCHER);
+        for f in [&exe, &launcher, &bin.join("vise_core.dll"), &bin.join("xinput1_4.dll")] {
+            fs::write(f, "MZ").unwrap();
+        }
+        fs::write(home.join("series-x.cmd"), "@echo off").unwrap();
+        (t, exe, launcher)
+    }
+
+    #[test]
+    fn cnf_larpcity_runner_is_understood() {
+        let (t, exe, launcher) = cnf_fixture();
+        assert_eq!(known_as(launcher.clone()), exe);
+        assert_eq!(picked(launcher.clone(), t.path()).unwrap(), (exe.clone(), None));
+        let r = inspect(&exe, None, None).unwrap();
+        let home = exe.parent().unwrap().parent().unwrap();
+        assert_eq!((r.name.as_str(), &r.dir, &r.native_dir), (CNF, &exe.parent().unwrap().to_path_buf(), &home.join("mods")));
+        assert!(r.vise.is_some() && r.warnings.is_empty(), "{:?}", r.warnings);
+        assert!(names_own(CNF, "Mod_CNF-1.0.zip") && names_own(CNF, "LarpCity_Patch.zip") && !names_own(CNF, "Mod_Tequila.zip"));
+
+        fs::remove_file(&exe).unwrap();
+        assert!(picked(launcher.clone(), t.path()).unwrap_err().to_string().contains("CNF's game engine"));
+    }
+
     /// As version 0.8.2 lies on disk once its Native engine is set up.
     pub fn tequila_fixture() -> (tempfile::TempDir, PathBuf) {
         let t = tempfile::tempdir().unwrap();
@@ -1635,6 +1720,9 @@ pub mod tests {
         // Its launcher's own VISE takes the place of Palm's in the Native engine.
         fs::write(dir.join("native/vise_core.dll"), "MZ").unwrap();
         assert!(inspect(&exe, None, None).unwrap().warnings[0].contains("Turn VISE off in Tequila's launcher"));
+        // Tequila 2 mirrors Palm's root VISE into native\; that copy is not a conflict.
+        fs::write(dir.join("vise_core.dll"), "MZ").unwrap();
+        assert!(inspect(&exe, None, None).unwrap().warnings.is_empty());
 
         fs::remove_file(&exe).unwrap();
         assert!(picked(launcher, t.path()).unwrap_err().to_string().starts_with("tequila.exe is not beside this launcher. Extract the whole Tequila download"));

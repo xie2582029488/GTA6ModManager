@@ -110,6 +110,8 @@ fn sweep(dir: &Path, depth: u8, local: &Path, found: &mut Found) {
                 found.runner(entry.path(), "Found on this PC");
             } else if name.eq_ignore_ascii_case(runner::LMB_LAUNCHER) {
                 found.runner(entry.path(), "Found on this PC"); // its bin may lie below the depth
+            } else if name.eq_ignore_ascii_case(runner::CNF_LAUNCHER) {
+                found.runner(entry.path(), "Found on this PC");
             } else if runner::is_suspect_launcher(&entry.path()) && !found.runners.iter().any(|c| runner::is_suspect_launcher(&c.path)) {
                 suspect(entry.path(), local, found);
             }

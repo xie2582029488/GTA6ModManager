@@ -5,6 +5,31 @@ export type Change = { version: string; date: string; notes: string };
 /** Newest first. `version` matches the build's version so the running version is shown first. */
 export const CHANGELOG: Change[] = [
   {
+    version: "2.7.6",
+    date: "2027-01-02",
+    notes: `**龙舌兰 v2.0.0 适配 · 新增 CNF 启动器适配并部署 · 新增装逼网 ZBFGTA6 模组来源 · QQ 邮箱反馈 · 2.7.6**
+
+> 版本号规则：每 1 个功能或修复 +0.0.1 叠加。本轮 3 项新增 + 1 项修复/适配 = 4 项 → 2.7.2 + 0.0.4 = **2.7.6**。
+
+## 一、新增 CNF 启动器适配并部署（1 项新增）
+1. **新增 CNF / LarpCity 启动器适配**：识别 CNF 运行器目录结构（\`Larp\\bin\\larp.exe\` 引擎、\`Larp\\mods\` 模组、\`Larp\\bin\` 下的 VISE 插件/脚本与 profiles，可选 \`larpcity-launcher.exe\` / \`series-x.cmd\` / \`configure.cmd\` 等目录标记），自动探测、路径校验、模组扫描/启停与 VISE 管理均已接通；有 \`larpcity-launcher.exe\` 时启动按钮直接打开 CNF 启动器。已在本机部署 Americas Launcher CNF v2.5.5（\`CNF启动器\\americas-launcher-v2.5.5.exe\`）与 LarpCity CNF v1.4.4 运行器（\`CNF启动器\\LarpCity-v1.4.4\`，已写入游戏目录配置），可在设置 → 文件夹里选择 \`LarpCity-v1.4.4\\bin\\larp.exe\` 切换使用。
+
+## 二、新增装逼网 ZBFGTA6 模组来源（1 项新增）
+2. **新增 zbfgta6.cn（装逼网）模组来源**：读取站点公开的 \`resources.js\` 全量模组列表（站点当前 695 条，市场跨来源去重后显示 693 个），带中文名称、简介、分类（玩法/载具/工具/人物/服装/地图/画质）、作者、最新版本与日期、封面图及详情页安装说明；默认开启，可在设置 → 模组来源中关闭。该站文件通过夸克/百度网盘页面分享，采用手动下载方式接入。
+
+## 三、QQ 邮箱反馈入口（1 项新增）
+3. **设置 → 关于 → 建议新功能新增「QQ 邮箱反馈」**：显示反馈邮箱 2582029488@qq.com，点击按钮自动打开 QQ 邮箱写信页面并预填收件人。
+
+## 四、龙舌兰启动器更新与 v2.0.0 适配（1 项修复/适配）
+4. **更新龙舌兰启动器到 v2.0.0 并适配**：本机由 v1.1.0 覆盖升级到 v2.0.0（Native-only，保留存档/设置/模组，保留简体中文与允许开发版更新开关；首次启动会按上游说明重新准备一次着色器与 Fast-Stream Cache）。管理器修复 v2 把根目录 VISE 镜像到 \`native\\\` 后被误报为“启动器自带 VISE 冲突”的问题：仅在根目录没有 VISE、而 \`native\\vise_core.dll\` 单独存在时才提示；继续识别 v2.0.0 版本号与原有配置/模组库状态。
+
+## 附：其他启动器更新核对（无需额外代码适配）
+- **Suspect**：最新 v3.3.1（新增 Native 版本回退、崩溃原因/报告、着色器预准备等），\`versions\\vX\\suspect-classic.exe\` / \`native\\suspect-native.exe\` 目录结构与管理器现有跟随逻辑一致，无需改动。
+- **Vodka Continued**：最新稳定版 1.1.5（另有 1.1.6-beta.1），目录与 VISE 布局未变，现有适配可直接使用。
+- **LMB**：最新 v0.9.1（热修复），\`larp-launcher.exe\` + 根目录 \`larp.exe\` / 旧 \`bin\` 布局均无变化，无需改动。
+- **Shadder**：未发现新的目录/启动方式变化，现有 v10/v11 引擎识别继续可用。`,
+  },
+  {
     version: "2.7.2",
     date: "2027-01-02",
     notes: `**Vre+ 全量 1580 个模组 · 数据目录迁到管理器 Data · 版本号规则调整 · 2.7.2**
