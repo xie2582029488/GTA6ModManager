@@ -256,6 +256,22 @@ pub fn remove_root(data: &Path, path: &str, runner: Option<&Path>, game: Option<
     list(data, runner, game)
 }
 
+/// Read one of a package's scripts as text (used by the AI-assisted install pre-check).
+pub fn script_text(dir: &str, action: &str) -> Result<String, String> {
+    let d = PathBuf::from(dir);
+    let Some(info) = detect(&d) else {
+        return Err(format!("No PowerShell installer found in {dir}."));
+    };
+    let path = match action {
+        "install" => info.install_script,
+        "uninstall" => info.uninstall_script,
+        "status" if !info.status_script.is_empty() => info.status_script,
+        "status" => return Err("This package has no Status.ps1.".into()),
+        _ => return Err(format!("Unknown action: {action}")),
+    };
+    Ok(read_text(Path::new(&path)))
+}
+
 fn quote(x: &str) -> String {
     format!("'{}'", x.replace('\'', "''"))
 }

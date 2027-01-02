@@ -3,14 +3,22 @@ import { AlertTriangle, ArrowDown, ArrowUp, GripVertical, RefreshCw, Wrench } fr
 import { api, type LoadGraph, type LoadNode } from "../api";
 import { t } from "../i18n";
 import { Button, useStore } from "../ui";
+import { said, useModTextTick } from "../modtext";
 
 /** "加载顺序与依赖图": drag mods into the order they load in, see dependencies, fix prerequisites and loops. */
 export function LoadOrder() {
+  useModTextTick();
   const s = useStore();
   const [graph, setGraph] = useState<LoadGraph | null>(null);
   const [busy, setBusy] = useState("");
   const drag = useRef<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
+
+  const nameOf = (n: Pick<LoadNode, "name" | "uid">): string => {
+    const listed = s.catalogue?.mods.find((x) => x.uid === n.uid) ?? s.installed.find((x) => x.record.info.uid === n.uid)?.record.info;
+    if (listed) return said(listed).name;
+    return said({ uid: n.uid, name: n.name, summary: "" }).name;
+  };
 
   const load = useCallback(async () => {
     setGraph(await api.loadOrder().catch(() => null));
@@ -20,7 +28,8 @@ export function LoadOrder() {
   }, [load, s.tick]);
 
   const byId = (id: string) => graph?.nodes.find((n) => n.id === id);
-  const names = (ids: string[]) => ids.map((id) => byId(id)?.name ?? id);
+  const names = (ids: string[]) => ids.map((id) => { const n = byId(id); return n ? nameOf(n) : id; });
+  const byName = (raw: string) => { const n = graph?.nodes.find((x) => x.name === raw); return n ? nameOf(n) : raw; };
 
   const save = async (ids: string[]) => {
     await s.attempt(async () => setGraph(await api.loadOrderSet(ids)));
@@ -80,7 +89,7 @@ export function LoadOrder() {
           <AlertTriangle size={16} aria-hidden />
           <div>
             <b>{t("Dependency loop")}</b>
-            <small>{graph.cycles.map((c) => c.join(" → ") + " → " + c[0]).join("；")}</small>
+            <small>{graph.cycles.map((c) => [...c, c[0]].map(byName).join(" → ")).join("；")}</small>
             <small>{t("A loop cannot be ordered: one of these mods must be switched off or fixed by its author.")}</small>
           </div>
         </div>
@@ -90,7 +99,7 @@ export function LoadOrder() {
           <AlertTriangle size={16} aria-hidden />
           <div>
             <b>{t("Missing prerequisites")}</b>
-            <small>{graph.missing.map(([who, what]) => t("{mod} needs {need}", { mod: who, need: what })).join("；")}</small>
+            <small>{graph.missing.map(([who, what]) => t("{mod} needs {need}", { mod: byName(who), need: what })).join("；")}</small>
           </div>
         </div>
       )}
@@ -99,7 +108,7 @@ export function LoadOrder() {
           <AlertTriangle size={16} aria-hidden />
           <div>
             <b>{t("Prerequisites switched off")}</b>
-            <small>{graph.disabledDeps.map(([who, what]) => t("{mod} needs {need}", { mod: who, need: what })).join("；")}</small>
+            <small>{graph.disabledDeps.map(([who, what]) => t("{mod} needs {need}", { mod: byName(who), need: what })).join("；")}</small>
           </div>
         </div>
       )}
@@ -119,6 +128,7 @@ export function LoadOrder() {
             <OrderRow
               key={n.id}
               n={n}
+              shown={nameOf(n)}
               i={i}
               total={graph.nodes.length}
               over={over === n.id}
@@ -143,6 +153,7 @@ export function LoadOrder() {
 
 function OrderRow({
   n,
+  shown,
   i,
   total,
   over,
@@ -156,6 +167,7 @@ function OrderRow({
   onDragEnd,
 }: {
   n: LoadNode;
+  shown: string;
   i: number;
   total: number;
   over: boolean;
@@ -193,8 +205,8 @@ function OrderRow({
       </span>
       <span className="order-no">{i + 1}</span>
       <div className="order-what">
-        <b>
-          {n.name}
+        <b title={n.name}>
+          {shown}
           {n.version && <small> {n.version}</small>}
         </b>
         <small>

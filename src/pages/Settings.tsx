@@ -755,6 +755,15 @@ export function SettingsPage() {
             </Button>
             <Switch on={set.autoUpdate} label={t("Update Palm automatically")} onChange={(v) => void save({ autoUpdate: v })} />
           </Line>
+          <Line name="QQ 群" text="GTA6 模组管理器交流群：1140207081，欢迎反馈问题、建议与模组包投稿。">
+            <kbd className="code">1140207081</kbd>
+            <Button
+              icon={<Copy size={15} />}
+              onClick={() => void s.attempt(() => navigator.clipboard.writeText("1140207081"), t("Copied"))}
+            >
+              复制群号
+            </Button>
+          </Line>
           <Line name={t("Source code")} text={<span className="path">{OUR_REPO}</span>}>
             <Button icon={<ExternalLink size={15} />} onClick={() => void s.attempt(() => api.openUrl(OUR_REPO))}>
               {t("Source code")}

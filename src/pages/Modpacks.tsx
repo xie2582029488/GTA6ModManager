@@ -6,6 +6,7 @@ import { INTENSITY, KIND, PACK_RUNNERS, PLACE, suits, toDecide, type PackState, 
 import { Art, Button, Empty, Head, inUse, Link, Modal, Run, RunnerPick, StarIt, Tabs, useStore } from "../ui";
 import { en, t, tn, tr } from "../i18n";
 import { named, said, useModTextTick } from "../modtext";
+import { useLiveText } from "../live";
 import { Tour, type Stop } from "../Tour";
 import { DRAFT, PackEditor } from "./PackEditor";
 
@@ -683,6 +684,8 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
   const [stay, setStay] = useState<string[]>([]);
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
+  const liveName = useLiveText(o?.pack.name ?? "");
+  const liveAbout = useLiveText(o?.pack.about ?? "");
   const load = useCallback(
     () =>
       api.packOpen(id).then(
@@ -784,7 +787,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
       <section className="panel pack-hero">
         <Faces pack={pack} />
         <div>
-          <h1>{pack.name}</h1>
+          <h1 title={pack.name}>{liveName.shown}</h1>
           <p className="soft">{t("by {author}", { author: pack.creator })}</p>
           <div className="pack-marks">
             <ForRunner runner={pack.runner} />
@@ -796,7 +799,7 @@ function PackPage({ id, onBack }: { id: string; onBack: () => void }) {
               <Check size={13} aria-hidden /> {t("Version {n}, the latest", { n: pack.version })} · {t("updated {date}", { date: day(pack.updated) })}
             </span>
           </div>
-          <p className="pack-text">{pack.about}</p>
+          <p className="pack-text" title={pack.about}>{liveAbout.shown}</p>
           <div className="row">
             <Button kind="main" icon={<Boxes size={16} />} busy={busy || (!!run && !run.over)} disabled={!!waits || settled || (!ready.length && !fresh && !(here === null && !coming.length))} onClick={() => void start()}>
               {run && !run.over ? t("Installing now") : settled ? t("Installed") : fresh ? t("Update to version {n}", { n: pack.version }) : ready.length ? tn(ready.length, "Install 1 mod", "Install {n} mods") : t("Follow its updates")}

@@ -20,7 +20,7 @@ const SHARE_KEYS: &[&str] = &[
     "sourcesOff", "sourcesOn", "links", "favourites", "lists", "notes", "accent", "reduceMotion", "sounds", "startPage",
     "refreshOnStart", "sourceRefreshMins", "backupDays", "deleteAfterInstall", "saveCopies", "language", "uiScale", "autoStart",
     "tray", "downloadLimitKbps", "translateEngine", "hotkey", "autoFastSources", "loadOrder", "healthVotes", "customSources",
-    "autoUpdate", "crashReports", "allowPrograms", "allowedPrograms", "modpacksServer", "fetchLoaders", "loadersByHand",
+    "autoUpdate", "crashReports", "allowPrograms", "allowedPrograms", "modpacksServer", "fetchLoaders", "loadersByHand", "pkgAiAssist",
     "pagesInBrowser", "agentsOn", "agentsMayChange", "proxyUrl", "networkMode", "ghMirrors", "watchSeen", "aiBaseUrl", "aiModel",
     "communityHealthUrl",
 ];

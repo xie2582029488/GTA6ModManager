@@ -166,6 +166,8 @@ export type Settings = {
   agentMcpServers?: McpServer[];
   /** Community health summary JSON address. */
   communityHealthUrl?: string;
+  /** AI-assisted install for package installers (Packages page). */
+  pkgAiAssist?: boolean;
   /** Baidu's official free translation API AppID and key (fanyi-api.baidu.com). */
   baiduAppId?: string;
   baiduApiKey?: string;
@@ -509,6 +511,7 @@ export const api = {
   pkgList: () => invoke<PackageInfo[]>("pkg_list"),
   pkgAddRoot: (path: string) => invoke<PackageInfo[]>("pkg_add_root", { path }),
   pkgRemoveRoot: (path: string) => invoke<PackageInfo[]>("pkg_remove_root", { path }),
+  pkgScript: (dir: string, action: "install" | "uninstall" | "status") => invoke<string>("pkg_script", { dir, action }),
   pkgRun: (dir: string, action: "install" | "uninstall" | "status") => invoke<PkgRun>("pkg_run", { dir, action }),
   // ---- D10: load order, presets, rollbacks, startup check
   loadOrder: () => invoke<LoadGraph>("load_order"),
@@ -633,7 +636,7 @@ export const api = {
   adopt: (paths: string[]) => invoke<Rec>("adopt", { paths }),
   adoptBase: (id: string) => invoke<Rec>("adopt_base", { id }),
   keybindings: () => invoke<ModKeys[]>("keybindings"),
-  keyOverride: (uid: string, action: string, key: string | null) => invoke<void>("key_override", { uid, action, key }),
+  keyOverride: (uid: string, action: string, key: string | null, file?: string | null) => invoke<void>("key_override", { uid, action, key, file: file ?? null }),
   switchKeys: (id: string, uses: KeyUse[], on: boolean) => invoke<void>("keys_switch", { id, uses: uses.map((u) => [u.path, u.action]), on }),
   /** The list of keys in the game: switch it, or choose its key by key code. Null: this runner cannot show it. */
   keysInGame: (set?: boolean, key?: number) => invoke<{ on: boolean; key: string } | null>("keys_in_game", { set: set ?? null, key: key ?? null }),

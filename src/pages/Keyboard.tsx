@@ -8,6 +8,7 @@ import { keyLabel } from "./Loaders";
 import { en, locale, t } from "../i18n";
 import { useStore } from "../ui";
 import { said, useModTextTick } from "../modtext";
+import { useLiveMany } from "../live";
 
 type Kind = "mod" | "loader" | "runner" | Does;
 const OWNERS = ["mod", "loader", "runner"];
@@ -32,7 +33,16 @@ const MOUSE_ZH: Record<string, string> = {
   WheelUp: "滚轮向上",
   WheelDown: "滚轮向下",
 };
-const mouseName = (id: string) => (locale() === "zh" ? MOUSE_ZH[id] ?? MOUSE[id] ?? id : t(MOUSE[id] ?? id));
+export const mouseName = (id: string) => (locale() === "zh" ? MOUSE_ZH[id] ?? MOUSE[id] ?? id : t(MOUSE[id] ?? id));
+const canonMouse = (v: string) => {
+  const s = v.trim();
+  const m = /^mouse([1-5])$/i.exec(s);
+  if (m) return `Mouse${m[1]}`;
+  const w = /^wheel(up|down)$/i.exec(s);
+  if (w) return `Wheel${w[1][0].toUpperCase()}${w[1].slice(1).toLowerCase()}`;
+  return s;
+};
+const sameId = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Keys a little taller than wide leave room for two lines under the letter. */
 const TALL = 1.18;
@@ -59,23 +69,32 @@ function vkFor(spot: Spot, caps: Cap[]): number | undefined {
 function MouseSvg({
   onPick,
   onPress,
+  onMove,
+  onUp,
+  onCancel,
   active,
   colorOf,
 }: {
   onPick?: (id: string) => void;
   onPress?: (id: string, e: ReactPointerEvent<SVGElement>) => void;
+  onMove?: (e: ReactPointerEvent<SVGElement>) => void;
+  onUp?: (e: ReactPointerEvent<SVGElement>) => void;
+  onCancel?: () => void;
   active?: string | null;
   colorOf?: (id: string) => string;
 }) {
   const zone = (id: string) => ({
     "data-key": id,
-    className: `mouse-zone ${colorOf?.(id) ?? ""} ${active === id ? "active" : ""}`,
+    className: `mouse-zone ${colorOf?.(id) ?? ""} ${active && sameId(active, id) ? "active" : ""}`,
     onClick: (e: ReactMouseEvent<SVGElement>) => {
       e.preventDefault();
       e.stopPropagation();
       onPick?.(id);
     },
     onPointerDown: (e: ReactPointerEvent<SVGElement>) => onPress?.(id, e),
+    onPointerMove: (e: ReactPointerEvent<SVGElement>) => onMove?.(e),
+    onPointerUp: (e: ReactPointerEvent<SVGElement>) => onUp?.(e),
+    onPointerCancel: () => onCancel?.(),
   });
   return (
     <svg viewBox="0 0 116 100" className="mouse-svg" role="group" aria-label="鼠标按键（含侧键）">
@@ -114,6 +133,7 @@ export function KeyPicker({ value, onPick }: { value: string; onPick: (key: stri
   const [board, setBoard] = useState<Board | null>(null);
   const [tag, setTag] = useState("");
   const [drag, setDrag] = useState<{ from: string; over: string | null } | null>(null);
+  const [panning, setPanning] = useState(false);
   const cut = useRef<HTMLDivElement>(null);
   const pan = useRef<{ x: number; left: number } | null>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -131,7 +151,7 @@ export function KeyPicker({ value, onPick }: { value: string; onPick: (key: stri
       if (dragging.current) {
         const el = document.elementFromPoint(e.clientX, e.clientY) as Element | null;
         const key = el?.closest("[data-key]")?.getAttribute("data-key");
-        if (key) {
+        if (key && key !== dragging.current.over) {
           dragging.current.over = key;
           setDrag({ from: dragging.current.key, over: key });
         }
@@ -167,9 +187,11 @@ export function KeyPicker({ value, onPick }: { value: string; onPick: (key: stri
   const caps: Cap[] = layout.caps;
   const { keys, width, height } = spots(caps, true);
   const country = new Intl.DisplayNames([locale()], { type: "language" });
-  const base = parts(value).key;
+  const baseRaw = parts(value).key;
+  const base = /^(Mouse[1-5]|Wheel(Up|Down))$/i.test(baseRaw) ? canonMouse(baseRaw) : baseRaw;
   const start = (key: string, vk: number | undefined, e: ReactPointerEvent) => {
     if (e.button !== 0) return;
+    e.stopPropagation();
     press.current = { key, vk, x: e.clientX, y: e.clientY };
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
@@ -180,7 +202,7 @@ export function KeyPicker({ value, onPick }: { value: string; onPick: (key: stri
   return (
     <div className="keypicker">
       <div className="row key-legend">
-        <span className="soft">点击键盘或鼠标按键即可选择；长按某个按键并拖到目标按键松手也可选择；按 Esc 设为空白按键（不绑定任何键）；拖动空白处可左右平移键盘</span>
+        <span className="soft">点击键盘或鼠标按键即可选择；长按某个按键并拖到目标按键松手也可选择；按 Esc 设为空白按键（不绑定任何键）；按住空白处左右拖动可平移整块键盘</span>
         {board.layouts.length > 1 && (
           <label>
             {t("Keyboard layout")}{" "}
@@ -196,18 +218,29 @@ export function KeyPicker({ value, onPick }: { value: string; onPick: (key: stri
       </div>
       <div className="keys-board picker">
         <div
-          className="cut"
+          className={`cut${panning ? " panning" : ""}`}
           ref={cut}
+          onDragStart={(e) => e.preventDefault()}
           onPointerDown={(e) => {
             if ((e.target as Element).closest("[data-key]")) return;
+            if (e.button !== 0) return;
             pan.current = { x: e.clientX, left: cut.current?.scrollLeft ?? 0 };
+            setPanning(true);
             cut.current?.setPointerCapture(e.pointerId);
           }}
           onPointerMove={(e) => {
-            if (pan.current && cut.current) cut.current.scrollLeft = pan.current.left - (e.clientX - pan.current.x);
+            if (pan.current && cut.current) {
+              cut.current.scrollLeft = pan.current.left - (e.clientX - pan.current.x);
+            }
           }}
-          onPointerUp={() => (pan.current = null)}
-          onPointerCancel={() => (pan.current = null)}
+          onPointerUp={() => {
+            pan.current = null;
+            setPanning(false);
+          }}
+          onPointerCancel={() => {
+            pan.current = null;
+            setPanning(false);
+          }}
         >
           <div className="caps" style={{ aspectRatio: `${width} / ${height * TALL}`, minWidth: width * 48 }}>
             {keys.map((k) => {
@@ -250,7 +283,7 @@ export function KeyPicker({ value, onPick }: { value: string; onPick: (key: stri
           onPick={(id) => !suppress.current && onPick(id)}
           onPress={(id, e) => start(id, undefined, e)}
           active={base}
-          colorOf={(id) => (drag?.over === id ? "drag-over" : drag?.from === id ? "drag-from" : "")}
+          colorOf={(id) => (drag?.over && sameId(drag.over, id) ? "drag-over" : drag?.from && sameId(drag.from, id) ? "drag-from" : "")}
         />
         <div className="mouse-chips" role="group" aria-label="鼠标按键">
           {MOUSE_ORDER.map((id) => (
@@ -258,8 +291,8 @@ export function KeyPicker({ value, onPick }: { value: string; onPick: (key: stri
               key={id}
               type="button"
               data-key={id}
-              className={`${base === id ? "active" : ""}${drag?.over === id ? " drag-over" : ""}${drag?.from === id ? " drag-from" : ""}`}
-              aria-pressed={base === id}
+              className={`${sameId(base, id) ? "active" : ""}${drag?.over && sameId(drag.over, id) ? " drag-over" : ""}${drag?.from && sameId(drag.from, id) ? " drag-from" : ""}`}
+              aria-pressed={sameId(base, id)}
               onPointerDown={(e) => start(id, undefined, e)}
               onClick={(e) => {
                 e.preventDefault();
@@ -278,17 +311,35 @@ export function KeyPicker({ value, onPick }: { value: string; onPick: (key: stri
 }
 
 /** Each key with who takes it, on the keyboard the user has: its form and its letters follow the Windows layout. */
-export function Keyboard({ all, shared, canEdit, onEdit }: { all: ModKeys[]; shared: string[]; canEdit: (u: KeyUse, m: ModKeys) => boolean; onEdit: (m: ModKeys, u: KeyUse) => void }) {
+export function Keyboard({
+  all,
+  shared,
+  canEdit,
+  onEdit,
+  onRebind,
+}: {
+  all: ModKeys[];
+  shared: string[];
+  canEdit: (u: KeyUse, m: ModKeys) => boolean;
+  onEdit: (m: ModKeys, u: KeyUse) => void;
+  /** Long-press a key and drop it on another key: change that binding to the target key directly. */
+  onRebind?: (m: ModKeys, u: KeyUse, key: string, vk?: number) => Promise<boolean> | void;
+}) {
   useModTextTick();
   const s = useStore();
   const [board, setBoard] = useState<Board | null>(null);
   const [tag, setTag] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [whole, setWhole] = useState(false);
+  const [dragView, setDragView] = useState<{ from: string; over: string | null; editable: boolean } | null>(null);
+  const [panning, setPanning] = useState(false);
   const cut = useRef<HTMLDivElement>(null);
   const pan = useRef<{ x: number; left: number } | null>(null);
-  const hold = useRef<{ timer: number; done: boolean } | null>(null);
-  const skip = useRef(false);
+  const hold = useRef<{ timer: number; list: Use[]; x: number; y: number } | null>(null);
+  const dragRef = useRef<{ list: Use[]; from: string; over: string | null } | null>(null);
+  const suppress = useRef(false);
+  // The action names written by mod authors are translated live and cached, same as the key list.
+  const actionWords = useLiveMany([...new Set(all.flatMap((m) => m.keys.filter((k) => k.origin === "settings" && !k.pad).map((k) => k.action)))]);
   // The layout may change while Palm is open, as with Win+Space.
   useEffect(() => {
     const read = () => void api.keyboard().then(setBoard, () => {});
@@ -311,12 +362,13 @@ export function Keyboard({ all, shared, canEdit, onEdit }: { all: ModKeys[]; sha
     if (listed) return said(listed).name;
     return said({ uid: m.uid, name: m.name, summary: "" }).name;
   };
-  const uses = [...live(all, nameOf), ...inGame(board.game).map(({ key, kind, label }): Use => ({ full: key, ...parts(key), kind, who: t("The game"), what: t(label) }))].map((u) => ({ ...u, key: here(u.key) }));
+  const uses = [...live(all, nameOf), ...inGame(board.game).map(({ key, kind, label }): Use => ({ full: key, ...parts(key), kind, who: t("The game"), what: t(label) }))]
+    .map((u) => ({ ...u, key: here(u.key), ...(u.kind === "mod" && u.use ? { what: actionWords[u.use.action] ?? u.what } : {}) }));
   // The number pad on the right is always drawn so every key can be inspected and picked.
   const { keys, width, height } = spots(caps, true);
   const country = new Intl.DisplayNames([locale()], { type: "language" });
   const short = (u: Use) => (u.held ? `${keyLabel(u.held)}+ ` : "") + (u.kind === "mod" ? u.who : u.what);
-  const label = (k: string) => (MOUSE[k] ? mouseName(k) : keyLabel(k));
+  const label = (k: string) => (MOUSE[k] ? mouseName(k) : /^(Mouse[1-5]|Wheel(Up|Down))$/i.test(k) ? mouseName(canonMouse(k)) : keyLabel(k));
   const shown = open === null ? [] : uses.filter((u) => u.key === open || keys.some((s) => isOn(s, caps, open) && isOn(s, caps, u.key)));
   const mouse = MOUSE_ORDER.map((id) => ({ id, name: mouseName(id), uses: uses.filter((u) => u.key === id) }));
   const paint = (id: string) => (mouse.find((m) => m.id === id && m.uses.length) ? `k-${mouse.find((m) => m.id === id)!.uses[0].kind}` : "");
@@ -327,23 +379,74 @@ export function Keyboard({ all, shared, canEdit, onEdit }: { all: ModKeys[]; sha
     if (editable.length === 1) onEdit(editable[0].mod!, editable[0].use!);
     else if (list[0]) setOpen(list[0].key);
   };
-  // Press and hold (or double-click) a bound key or mouse button to change its key.
-  const holdStart = (list: Use[]) => {
-    if (!list.length) return;
+  const beginPress = (list: Use[], from: string, e: ReactPointerEvent) => {
+    if (e.button !== 0 || !list.length) return;
+    e.stopPropagation();
+    try {
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    if (hold.current) window.clearTimeout(hold.current.timer);
     hold.current = {
       timer: window.setTimeout(() => {
-        if (hold.current) hold.current.done = true;
-        skip.current = true;
-        window.setTimeout(() => (skip.current = false), 400);
-        openEdit(list);
-      }, 520),
-      done: false,
+        hold.current = null;
+        dragRef.current = { list, from, over: null };
+        setDragView({ from, over: null, editable: editOf(list).length > 0 });
+        suppress.current = true;
+      }, 420),
+      list,
+      x: e.clientX,
+      y: e.clientY,
     };
   };
-  const holdEnd = () => {
+  const movePress = (e: ReactPointerEvent) => {
+    const h = hold.current;
+    if (h && Math.hypot(e.clientX - h.x, e.clientY - h.y) > 10) {
+      window.clearTimeout(h.timer);
+      hold.current = null;
+    }
+    const d = dragRef.current;
+    if (d) {
+      const el = document.elementFromPoint(e.clientX, e.clientY) as Element | null;
+      const over = el?.closest("[data-key]")?.getAttribute("data-key") ?? null;
+      if (over !== d.over) {
+        d.over = over;
+        setDragView({ from: d.from, over, editable: editOf(d.list).length > 0 });
+      }
+    }
+  };
+  const endPress = (e: ReactPointerEvent) => {
     if (hold.current) {
       window.clearTimeout(hold.current.timer);
       hold.current = null;
+    }
+    const d = dragRef.current;
+    if (!d) return;
+    dragRef.current = null;
+    setDragView(null);
+    const el = document.elementFromPoint(e.clientX, e.clientY) as Element | null;
+    const target = el?.closest("[data-key]")?.getAttribute("data-key") ?? d.over;
+    suppress.current = true;
+    window.setTimeout(() => (suppress.current = false), 320);
+    const editable = editOf(d.list);
+    if (target && !sameId(target, d.from)) {
+      if (editable.length === 1 && onRebind) {
+        const vk = NAMED_VK[target] ?? caps.find((c) => [c.name, c.base, c.shift].includes(target))?.vk;
+        void onRebind(editable[0].mod!, editable[0].use!, target, vk);
+      } else openEdit(d.list);
+    } else {
+      openEdit(d.list);
+    }
+  };
+  const cancelPress = () => {
+    if (hold.current) {
+      window.clearTimeout(hold.current.timer);
+      hold.current = null;
+    }
+    if (dragRef.current) {
+      dragRef.current = null;
+      setDragView(null);
     }
   };
   return (
@@ -375,34 +478,45 @@ export function Keyboard({ all, shared, canEdit, onEdit }: { all: ModKeys[]; sha
           <small>{country.of(layout.tag) ?? layout.tag}</small>
         )}
       </div>
-      <p className="soft">单击按键或鼠标按钮查看占用；双击或长按需要修改的按键即可改键；在空白处按住左右拖动可平移整块键盘。</p>
+      <p className="soft">单击按键或鼠标按钮查看占用；双击打开修改按键；长按已绑定的按键 420ms 后拖到另一个按键松手即可直接改键（例如 F2 拖到 F3 改为 F3）；在空白处按住左右拖动可平移整块键盘。</p>
       <div className={whole ? "keys-board" : "keys-board folded"}>
         {/* Folded, the board ends below its third row of letters and digits and fades out there. */}
         <div
-          className="cut"
+          className={`cut${panning ? " panning" : ""}`}
           ref={cut}
-          inert={!whole}
-          style={whole ? undefined : { aspectRatio: `${width} / ${4.3 * TALL}` }}
+          style={whole ? { aspectRatio: `${width} / ${height * TALL}` } : { aspectRatio: `${width} / ${4.3 * TALL}` }}
+          onDragStart={(e) => e.preventDefault()}
           onPointerDown={(e) => {
             if ((e.target as Element).closest("[data-key]")) return;
+            if (e.button !== 0) return;
             pan.current = { x: e.clientX, left: cut.current?.scrollLeft ?? 0 };
+            setPanning(true);
             cut.current?.setPointerCapture(e.pointerId);
           }}
           onPointerMove={(e) => {
             if (pan.current && cut.current) cut.current.scrollLeft = pan.current.left - (e.clientX - pan.current.x);
           }}
-          onPointerUp={() => (pan.current = null)}
-          onPointerCancel={() => (pan.current = null)}
+          onPointerUp={() => {
+            pan.current = null;
+            setPanning(false);
+          }}
+          onPointerCancel={() => {
+            pan.current = null;
+            setPanning(false);
+          }}
         >
-          <div className="caps" style={{ aspectRatio: `${width} / ${height * TALL}`, minWidth: whole ? width * 48 : undefined }}>
+          <div className="caps" style={{ aspectRatio: `${width} / ${height * TALL}`, minWidth: width * 48 }}>
             {keys.map((k) => {
               const on = uses.filter((u) => isOn(k, caps, u.key));
               const { main, side } = print(k, caps);
               // The sign Shift types there, such as `?` on ß, is printed when that is what a mod's key is called.
               const sign = caps.find((c) => c.scan === k.scan && c.shift !== main && on.some((u) => u.key === c.shift))?.shift;
               const name = SIGNS[main] ?? keyLabel(main);
+              const c = k.name ? undefined : caps.find((x) => x.scan === k.scan);
+              const keyName = k.name ?? c?.name ?? main;
               const twice = on.some((u) => OWNERS.includes(u.kind) && shared.includes(u.full));
               const style = { left: `${(k.x / width) * 100}%`, top: `${(k.y / height) * 100}%`, width: `${(k.w / width) * 100}%`, height: `${(k.h / height) * 100}%` };
+              const dropClass = `${dragView?.over === keyName ? " drag-over" : ""}${dragView?.from === keyName ? " drag-from" : ""}`;
               const face = (
                 <>
                   <b>
@@ -417,17 +531,21 @@ export function Keyboard({ all, shared, canEdit, onEdit }: { all: ModKeys[]; sha
                 <button
                   key={id}
                   type="button"
-                  data-key={on[0].key}
-                  className={`cap ${twice ? "k-twice" : `k-${on[0].kind}`}`}
+                  data-key={keyName}
+                  className={`cap ${twice ? "k-twice" : `k-${on[0].kind}`}${dropClass}`}
                   style={style}
                   aria-pressed={shown.includes(on[0])}
-                  title={`${on.map((u) => `${label(u.full)}: ${OWNERS.includes(u.kind) ? `${u.who}: ` : ""}${u.what}`).join("\n")}\n双击或长按修改按键`}
-                  onPointerDown={(e) => e.button === 0 && holdStart(on)}
-                  onPointerUp={holdEnd}
-                  onPointerLeave={holdEnd}
-                  onPointerCancel={holdEnd}
+                  title={`${on.map((u) => `${label(u.full)}: ${OWNERS.includes(u.kind) ? `${u.who}: ` : ""}${u.what}`).join("\n")}\n单击查看；双击打开修改按键；长按拖到其他按键可直接改键`}
+                  onPointerDown={(e) => beginPress(on, keyName, e)}
+                  onPointerMove={movePress}
+                  onPointerUp={endPress}
+                  onPointerCancel={cancelPress}
                   onClick={(e) => {
-                    if (skip.current || e.detail > 1) return;
+                    if (suppress.current || e.detail > 1) return;
+                    if (!whole) {
+                      setWhole(true);
+                      return;
+                    }
                     setOpen(shown.includes(on[0]) ? null : on[0].key);
                   }}
                   onDoubleClick={(e) => {
@@ -438,7 +556,7 @@ export function Keyboard({ all, shared, canEdit, onEdit }: { all: ModKeys[]; sha
                   {face}
                 </button>
               ) : (
-                <div key={id} className="cap" style={style}>
+                <div key={id} data-key={keyName} className={`cap${dropClass}`} style={style}>
                   {face}
                 </div>
               );
@@ -455,7 +573,7 @@ export function Keyboard({ all, shared, canEdit, onEdit }: { all: ModKeys[]; sha
         <div className="mouse">
           <MouseSvg
             active={open}
-            colorOf={paint}
+            colorOf={(id) => `${paint(id)} ${dragView?.over && sameId(dragView.over, id) ? "drag-over" : dragView?.from && sameId(dragView.from, id) ? "drag-from" : ""}`}
             onPick={(id) => {
               const list = uses.filter((u) => u.key === id);
               if (list.length) setOpen(shown.some((u) => u.key === id) ? null : id);
@@ -469,16 +587,17 @@ export function Keyboard({ all, shared, canEdit, onEdit }: { all: ModKeys[]; sha
                   key={m.id}
                   type="button"
                   data-key={m.id}
-                  className={`${m.uses.length ? `k-${m.uses[0].kind}` : ""} ${open === m.id ? "active" : ""}`}
+                  className={`${m.uses.length ? `k-${m.uses[0].kind}` : ""} ${open === m.id ? "active" : ""}${dragView?.over === m.id ? " drag-over" : ""}${dragView?.from === m.id ? " drag-from" : ""}`}
                   aria-pressed={open === m.id}
                   title={m.uses.length ? m.uses.map((u) => `${u.who}: ${u.what}`).join("\n") : "未绑定按键"}
-                  onPointerDown={(e) => e.button === 0 && holdStart(m.uses)}
-                  onPointerUp={holdEnd}
-                  onPointerLeave={holdEnd}
-                  onPointerCancel={holdEnd}
+                  onPointerDown={(e) => beginPress(m.uses, m.id, e)}
+                  onPointerMove={movePress}
+                  onPointerUp={endPress}
+                  onPointerCancel={cancelPress}
                   onClick={() => {
-                    if (skip.current) return;
-                    setOpen(open === m.id ? null : m.id);
+                    if (suppress.current) return;
+                    if (open === m.id) setOpen(null);
+                    else if (m.uses.length) setOpen(m.id);
                   }}
                   onDoubleClick={(e) => {
                     e.preventDefault();

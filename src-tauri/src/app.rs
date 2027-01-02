@@ -187,6 +187,8 @@ pub struct Settings {
     pub baidu_api_key: String,
     /// Optional VirusTotal API key for looking up a download's SHA-256 on virustotal.com (never uploads files).
     pub virus_total_key: String,
+    /// AI-assisted installation on the Packages page: pre-check the script and diagnose output with the configured AI.
+    pub pkg_ai_assist: bool,
 }
 
 /// A source the user added in the settings: a name and the address of a JSON mod list.
@@ -332,6 +334,7 @@ impl Default for Settings {
             baidu_app_id: String::new(),
             baidu_api_key: String::new(),
             virus_total_key: String::new(),
+            pkg_ai_assist: false,
         }
     }
 }
@@ -2942,11 +2945,9 @@ impl App {
 /// Keys and controller buttons of one mod, off or on again. `uses`: settings file and option of each.
 /// Change or clear a manager-side key override. `key`: `Some("")` sets a blank key, `None` restores the default.
 #[tauri::command(async)]
-fn key_override(s: Tauri<App>, uid: String, action: String, key: Option<String>) -> Res<()> {
-    if uid != RUNNER {
-        return Err("Only the runner's keys are changed here.".into());
-    }
-    let mark = format!("{uid}\u{1}{action}");
+fn key_override(s: Tauri<App>, uid: String, action: String, key: Option<String>, file: Option<String>) -> Res<()> {
+    // Runner keys keep their old two-part id; other mods add the file name so same-named options in different files stay apart.
+    let mark = if uid == RUNNER { format!("{uid}\u{1}{action}") } else { format!("{uid}\u{1}{}\u{1}{action}", file.unwrap_or_default()) };
     let mut all = s.key_overrides();
     match key {
         Some(k) => {
@@ -3149,6 +3150,7 @@ pub(crate) fn keybindings_now(s: &App) -> Result<Vec<ModKeys>> {
         b.menus.iter().map(|m| KeyUse { key: m.key.clone(), action: m.name.into(), origin: "loader", file: None, path: None, editable: false, off: !m.enabled, inside: false, ..Default::default() }).collect()
     };
     let switched_off = s.keys_off();
+    let overrides = s.key_overrides();
     // Once for all mods: asking for the runner looks at every running program.
     let roots = runner.as_ref().map(|r| s.data_roots(r)).unwrap_or_default();
     let mut out = vec![];
@@ -3200,6 +3202,14 @@ pub(crate) fn keybindings_now(s: &App) -> Result<Vec<ModKeys>> {
         if let Some(b) = base {
             keys = with_menus(keys, menus(b));
         }
+        // Manager-side key overrides for keys that live only in the game's own menu, a script or a description.
+        for k in &mut keys {
+            let mark = format!("{}\u{1}{}\u{1}{}", r.info.uid, k.file.clone().unwrap_or_default(), k.action);
+            if let Some(over) = overrides.get(&mark) {
+                k.key = over.clone();
+                k.blank = over.is_empty();
+            }
+        }
         // What the description says, for a mod whose settings state no key. A loader's README is
         // written for mod authors and names keys of other mods, so its menus above are the whole answer.
         let info = listed.iter().find(|m| m.uid == r.info.uid).unwrap_or(&r.info);
@@ -3223,6 +3233,7 @@ pub(crate) fn keybindings_now(s: &App) -> Result<Vec<ModKeys>> {
     // A mod in the game's folder states its keys in its settings there. Palm reads them; changing
     // them is for the mod's own program, which knows the file's own way of writing.
     for m in s.game_mods() {
+        let uid = format!("{GAME}{}", m.name);
         let keys: Vec<KeyUse> = m
             .settings
             .iter()
@@ -3230,10 +3241,18 @@ pub(crate) fn keybindings_now(s: &App) -> Result<Vec<ModKeys>> {
                 let file = p.file_name().map(|n| n.to_string_lossy().into_owned());
                 crate::keys::keyed_file(p).into_iter().map(move |(action, key)| KeyUse { key, action, origin: "settings", file: file.clone(), path: Some(p.clone()), editable: false, off: false, inside: false, ..Default::default() })
             })
+            .map(|mut k| {
+                let mark = format!("{uid}\u{1}{}\u{1}{}", k.file.clone().unwrap_or_default(), k.action);
+                if let Some(over) = overrides.get(&mark) {
+                    k.key = over.clone();
+                    k.blank = over.is_empty();
+                }
+                k
+            })
             .collect();
         if !keys.is_empty() {
-            let id = format!("{GAME}{}", m.name);
-            out.push(ModKeys { uid: id.clone(), name: m.name.clone(), record: Some(id), on: true, keys, idle_file: None });
+            let id = uid.clone();
+            out.push(ModKeys { uid: id, name: m.name.clone(), record: Some(uid), on: true, keys, idle_file: None });
         }
     }
     // The runner's own keys: the ones built into it, and its keyboard and mouse controls.
@@ -3246,7 +3265,6 @@ pub(crate) fn keybindings_now(s: &App) -> Result<Vec<ModKeys>> {
             runnerkeys::chosen(&mut found.keys, &text);
         }
         let name = found.file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
-        let overrides = s.key_overrides();
         let keys: Vec<KeyUse> = found
             .keys
             .into_iter()
@@ -4598,9 +4616,7 @@ async fn app_update(app: AppHandle) -> Res<Option<PalmUpdate>> {
     // Releases of the old 1.x line are not updates for 0.x builds of this fork.
     let found = found.filter(|u| !old_line(&u.current_version, &u.version));
     let found = found.map(|u| PalmUpdate { must: too_old(&u.current_version, &u.version, &u.raw_json), failed: update_failed(&app.state::<App>().data, &u.version), version: u.version, installed: is_installed() });
-    if !is_installed() && !found.as_ref().is_some_and(|u| u.must) {
-        return Err("This copy of Palm was not installed, so it cannot update itself. Run the installer once.".into());
-    }
+    // A portable copy can update too: the installer is pointed at its current folder with /D=... in app_update_install.
     Ok(found)
 }
 
@@ -4797,6 +4813,15 @@ impl App {
         });
         if settings.download_dir.as_os_str().is_empty() {
             settings.download_dir = data.join("downloads");
+        }
+        // One-time migration: automatic updates are turned on by default for existing installs too.
+        let auto_marker = data.join("auto-update-default-v1");
+        if !agent && !auto_marker.exists() {
+            if !settings.auto_update {
+                settings.auto_update = true;
+                let _ = fsx::write_json(&data.join("settings.json"), &settings);
+            }
+            let _ = fs::write(&auto_marker, b"1");
         }
         // How long a source's list is kept before the site is asked again: one hour unless the user chose.
         sources::set_read_every(u64::from(settings.source_refresh_mins.max(1)) * 60);
@@ -5175,6 +5200,11 @@ fn pkg_remove_root(s: Tauri<App>, path: String) -> Res<Vec<crate::pkg::PackageIn
     let set = s.settings();
     let (runner, game) = pkg_places(&set);
     Ok(crate::pkg::remove_root(&s.data, &path, runner.as_deref(), game.as_deref()))
+}
+
+#[tauri::command(async)]
+fn pkg_script(dir: String, action: String) -> Res<String> {
+    crate::pkg::script_text(&dir, &action)
 }
 
 /// Run the package's own script: `install`, `uninstall` or `status`. Blocks until the script ends.
@@ -5665,7 +5695,7 @@ pub fn run() {
             github_state, github_sign_in, github_sign_out, github_device_start, github_device_wait, github_device_cancel, ai_context,
             report::report_state, report::report_make, report::report_send, report::report_mail, report::report_answer, report::report_reopen, report::report_seen, report::report_retry, report::report_drop, report::report_save,
             modpacks::packs_list, modpacks::packs_mine, modpacks::pack_open, modpacks::pack_scan, modpacks::pack_publish, modpacks::pack_submit, modpacks::pack_delete, modpacks::pack_key, modpacks::packs_here, modpacks::pack_done, modpacks::pack_forget, modpacks::stars, modpacks::stars_mine, modpacks::star,
-            pkg_list, pkg_add_root, pkg_remove_root, pkg_run, crash_isolate,
+            pkg_list, pkg_add_root, pkg_remove_root, pkg_script, pkg_run, crash_isolate,
             load_order, load_order_set, load_order_auto, load_order_fix, update_rollbacks,
             presets_list, preset_save, preset_apply, preset_delete, preset_share, preset_import, preflight,
             extras::test_download_sources, extras::downloads_pause_all, extras::downloads_resume_all,

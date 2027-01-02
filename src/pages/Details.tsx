@@ -100,33 +100,57 @@ function LiveText({ body, mod }: { body: string; mod: ModInfo }) {
   );
 }
 
-/** The mod's cover with the author's other pictures under it. Each opens large. */
+/** The mod's cover with the author's other pictures under it. Arrows and a 3.5 s timer turn the preview; each opens large. */
 function Gallery({ mod }: { mod: ModInfo }) {
   const [shots, setShots] = useState<string[]>([]);
   const [at, setAt] = useState<number | null>(null);
+  const [cur, setCur] = useState(0);
   useEffect(() => {
     let here = true;
     setShots([]);
     setAt(null);
+    setCur(0);
     api.pictures(mod.uid).then((p) => here && setShots(p), () => {});
     return () => void (here = false);
   }, [mod.uid]);
   const n = shots.length;
+  const go = (i: number) => setCur(n ? ((i % n) + n) % n : 0);
+  useEffect(() => {
+    if (n < 2 || at !== null) return;
+    const timer = window.setInterval(() => setCur((c) => (c + 1) % n), 3500);
+    return () => window.clearInterval(timer);
+  }, [n, at, cur]);
   const label = (i: number) => t("Picture {n} of {total}", { n: i + 1, total: n });
   return (
     <div className="gallery">
-      <button type="button" className="shot-big" disabled={!n} aria-label={t("View pictures of {name}", { name: mod.name })} onClick={() => setAt(0)}>
-        <Art mod={mod} big />
+      <div className="shot-stage">
+        <button type="button" className={`shot-big${n ? " has-shot" : ""}`} disabled={!n} aria-label={t("View pictures of {name}", { name: mod.name })} onClick={() => setAt(cur)}>
+          {n ? (
+            <span className="shot-view">
+              <img key={shots[cur]} src={thumb(shots[cur], 1200)} alt={label(cur)} />
+            </span>
+          ) : (
+            <Art mod={mod} big />
+          )}
+        </button>
         {n > 1 && (
-          <span className="shot-count" aria-hidden>
-            <Images size={14} /> {n}
-          </span>
+          <>
+            <button type="button" className="shot-nav prev" aria-label={t("Previous picture")} title={t("Previous picture")} onClick={(e) => { e.stopPropagation(); go(cur - 1); }}>
+              <ChevronLeft size={24} />
+            </button>
+            <button type="button" className="shot-nav next" aria-label={t("Next picture")} title={t("Next picture")} onClick={(e) => { e.stopPropagation(); go(cur + 1); }}>
+              <ChevronRight size={24} />
+            </button>
+            <span className="shot-count" aria-live="polite">
+              <Images size={14} /> {cur + 1} / {n}
+            </span>
+          </>
         )}
-      </button>
+      </div>
       {n > 1 && (
         <div className="shots">
           {shots.map((u, i) => (
-            <button key={u} type="button" aria-label={label(i)} title={label(i)} onClick={() => setAt(i)}>
+            <button key={u} type="button" className={i === cur ? "active" : ""} aria-label={label(i)} title={label(i)} onClick={() => setCur(i)}>
               <img src={thumb(u, 240)} alt="" loading="lazy" decoding="async" />
             </button>
           ))}
@@ -144,6 +168,11 @@ function Gallery({ mod }: { mod: ModInfo }) {
 function Viewer({ shots, at, go, label }: { shots: string[]; at: number; go: (i: number) => void; label: string }) {
   const n = shots.length;
   useEffect(() => {
+    if (n < 2) return;
+    const timer = window.setInterval(() => go((at + 1) % n), 3500);
+    return () => window.clearInterval(timer);
+  }, [at, n, go]);
+  useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const step = e.key === "ArrowLeft" ? n - 1 : e.key === "ArrowRight" ? 1 : 0;
       if (!step || n < 2 || e.altKey || e.ctrlKey || e.shiftKey || e.metaKey) return;
@@ -155,18 +184,24 @@ function Viewer({ shots, at, go, label }: { shots: string[]; at: number; go: (i:
   }, [at, n, go]);
   return (
     <div className="viewer">
-      <img key={shots[at]} src={thumb(shots[at])} alt={label} />
+      <div className="viewer-stage">
+        <img key={shots[at]} src={thumb(shots[at])} alt={label} />
+        {n > 1 && (
+          <>
+            <button type="button" className="viewer-nav prev" aria-label={t("Previous picture")} title={t("Previous picture")} onClick={() => go((at + n - 1) % n)}>
+              <ChevronLeft size={24} />
+            </button>
+            <button type="button" className="viewer-nav next" aria-label={t("Next picture")} title={t("Next picture")} onClick={() => go((at + 1) % n)}>
+              <ChevronRight size={24} />
+            </button>
+          </>
+        )}
+      </div>
       {n > 1 && (
         <div className="row">
-          <button type="button" className="icon box" aria-label={t("Previous picture")} title={t("Previous picture")} onClick={() => go((at + n - 1) % n)}>
-            <ChevronLeft size={18} />
-          </button>
           <small className="soft" aria-live="polite">
-            {t("{n} of {total}", { n: at + 1, total: n })}
+            <Images size={14} aria-hidden /> {t("{n} of {total}", { n: at + 1, total: n })}
           </small>
-          <button type="button" className="icon box" aria-label={t("Next picture")} title={t("Next picture")} onClick={() => go((at + 1) % n)}>
-            <ChevronRight size={18} />
-          </button>
         </div>
       )}
     </div>

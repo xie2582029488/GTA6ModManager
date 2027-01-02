@@ -455,15 +455,15 @@ export function App() {
       palmAsked.current = true;
       return api.appUpdate().then(
         (v) => {
-          if (v?.must && start) setTooOld(v.installed ? "update" : "download");
+          if (v?.must && start) setTooOld("update");
           if (!auto && !v?.must) return;
           setPalmUpdate(v?.version ?? null);
-          if (!v?.installed || !first) return;
+          if (!first || !v) return;
           // Trying by itself again would only close Palm at every start.
           if (v.failed) setStuck(UPDATE_STOPPED);
           else if (auto) void updatePalm();
         },
-        () => {}, // offline, or a copy that was not installed
+        () => {}, // offline or no newer release
       );
     };
     void check(performance.now() < 20_000);

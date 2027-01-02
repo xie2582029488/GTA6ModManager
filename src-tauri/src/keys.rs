@@ -193,6 +193,15 @@ fn one(word: &str) -> Option<String> {
     if let Some(n) = w.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()) {
         return (1..=24).contains(&n).then(|| format!("F{n}"));
     }
+    // Mouse buttons (left/right/middle/side 4-5) and the wheel directions.
+    if let Some(n) = w.strip_prefix("MOUSE").and_then(|n| n.parse::<u32>().ok()) {
+        return (1..=5).contains(&n).then(|| format!("Mouse{n}"));
+    }
+    match w.as_str() {
+        "WHEELUP" | "MOUSEWHEELUP" | "MOUSEUP" | "SCROLLUP" => return Some("WheelUp".into()),
+        "WHEELDOWN" | "MOUSEWHEELDOWN" | "MOUSEDOWN" | "SCROLLDOWN" => return Some("WheelDown".into()),
+        _ => {}
+    }
     if let Some(n) = w.strip_prefix("NUMPAD").or(w.strip_prefix("NUM")).and_then(|n| n.parse::<u32>().ok()) {
         return (n <= 9).then(|| format!("Num {n}"));
     }
@@ -274,8 +283,10 @@ pub fn bindings(text: &str) -> Vec<(String, String)> {
         let value = value.trim().trim_end_matches(',').trim_matches(['"', '\'']);
         let (name, Some(key)) = (&c[1], combo(value).or_else(|| number(value).filter(|_| ENDS_IN_KEY.is_match(&c[1])))) else { continue };
         // "F3" is a key whatever the option is called. "E" or "End" needs a name that says so.
-        let clear = key.rsplit('+').next().is_some_and(|k| k.starts_with('F') && k.len() > 1) && !value.to_ascii_lowercase().starts_with("0x");
-        if NOT_KEYBOARD.is_match(name) || !(clear || in_keys || NAMES_KEY.is_match(name)) || SHARED.contains(&key.as_str()) || out.iter().any(|(n, k)| n == name && *k == key) {
+        // Mouse keys are accepted explicitly even when the option name mentions "mouse" or "button".
+        let mouse_key = matches!(key.as_str(), "Mouse1" | "Mouse2" | "Mouse3" | "Mouse4" | "Mouse5" | "WheelUp" | "WheelDown");
+        let clear = mouse_key || (key.rsplit('+').next().is_some_and(|k| k.starts_with('F') && k.len() > 1) && !value.to_ascii_lowercase().starts_with("0x"));
+        if (!mouse_key && NOT_KEYBOARD.is_match(name)) || !(clear || in_keys || NAMES_KEY.is_match(name)) || SHARED.contains(&key.as_str()) || out.iter().any(|(n, k)| n == name && *k == key) {
             continue;
         }
         out.push((name.to_string(), key));
@@ -961,6 +972,11 @@ local other = { { "off", "F9" } }
             ("  \"menuKey\": \"VK_INSERT\",", "Insert"),
             ("[Keys]\r\nToggle=0x54\r\n", "T"),
             ("hotkey = shift + ctrl + f2", "Ctrl+Shift+F2"),
+            ("FocusKey=Mouse4", "Mouse4"),
+            ("BackKey=Mouse5", "Mouse5"),
+            ("MouseButtonKey=Mouse2", "Mouse2"),
+            ("[Keys]\r\nZoom=WheelUp\r\n", "WheelUp"),
+            ("[Keys]\r\nWheelKey=MouseWheelDown\r\n", "WheelDown"),
         ] {
             assert_eq!(read(text), [key], "{text}");
         }

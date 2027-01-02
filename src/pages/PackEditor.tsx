@@ -1,7 +1,7 @@
 // Make a modpack, or a new version of one: what it is, which runner, which mods, then a last look before everyone sees it.
-import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, Cpu, Globe, Layers, Loader2, Plus, Replace, Search, Send, ShieldCheck, Trash2, TriangleAlert, Wrench } from "lucide-react";
-import { api, type ModInfo, type PackDraft, type PackMod, type Scan } from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, Cpu, ExternalLink, Globe, Layers, Loader2, Plus, Replace, Search, Send, ShieldCheck, Trash2, TriangleAlert, Wrench } from "lucide-react";
+import { api, type GitHub, type ModInfo, type PackDraft, type PackMod, type Scan } from "../api";
 import { INTENSITY, PACK_RUNNERS, toDecide } from "../packs";
 import { Art, Button, Empty, Modal, useStore } from "../ui";
 import { en, t, tn, tr } from "../i18n";
@@ -52,6 +52,50 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
   const [scans, setScans] = useState<Record<string, Scan>>({});
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState<{ id: string; path: string; json: string; url: string } | null>(null);
+  const [gh, setGh] = useState<GitHub | null>(null);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [ghToken, setGhToken] = useState("");
+  const [ghBusy, setGhBusy] = useState(false);
+  const [ghCode, setGhCode] = useState<{ userCode: string; uri: string } | null>(null);
+  const publishRef = useRef<() => Promise<void>>(async () => {});
+  const pendingPublish = useRef(false);
+  const TOKEN_PAGE = "https://github.com/settings/personal-access-tokens/new";
+  useEffect(() => {
+    void api.github().then(setGh, () => setGh(null));
+  }, []);
+  const afterLogin = (g: GitHub) => {
+    setGh(g);
+    setLoginOpen(false);
+    if (pendingPublish.current) {
+      pendingPublish.current = false;
+      window.setTimeout(() => void publishRef.current(), 160);
+    }
+  };
+  const signInToken = async () => {
+    if (!ghToken.trim() || ghBusy) return;
+    setGhBusy(true);
+    await s.attempt(async () => {
+      const g = await api.githubSignIn(ghToken.trim());
+      setGhToken("");
+      afterLogin(g);
+      s.toast(`已登录 GitHub：${g.login ?? ""}`);
+    });
+    setGhBusy(false);
+  };
+  const signInDevice = async () => {
+    if (ghBusy) return;
+    setGhBusy(true);
+    await s.attempt(async () => {
+      const c = await api.githubDeviceStart();
+      setGhCode(c);
+      await api.openUrl(c.uri);
+      const g = await api.githubDeviceWait();
+      setGhCode(null);
+      afterLogin(g);
+      s.toast(`已登录 GitHub：${g.login ?? ""}`);
+    });
+    setGhBusy(false);
+  };
 
   const fetchIt = () =>
     void api.packOpen(id!).then(
@@ -100,6 +144,7 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
     );
 
   const first = !id && known === "";
+  const creatorName = w.creator.trim() || gh?.login || "";
   const programs = w.mods.filter((m) => toDecide(scans[m.uid]).length);
   const gone = w.mods.filter((m) => scans[m.uid]?.state === "gone");
   const checking = w.mods.some((m) => !scans[m.uid]);
@@ -109,7 +154,8 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
     [
       w.name.trim().length < 3 && t("The name needs at least 3 characters"),
       w.about.trim().length < 10 && t("The description needs at least 10 characters"),
-      first && !/^[A-Za-z0-9][A-Za-z0-9_.-]{1,22}[A-Za-z0-9]$/.test(w.creator.trim()) && t("A creator name has 3 to 24 letters, digits, dots, dashes or underscores"),
+      first && !creatorName && "请登录 GitHub 账号（或填写创作者名称）",
+      first && !!w.creator.trim() && !/^[A-Za-z0-9][A-Za-z0-9_.-]{1,22}[A-Za-z0-9]$/.test(w.creator.trim()) && t("A creator name has 3 to 24 letters, digits, dots, dashes or underscores"),
     ],
     [
       (!w.runner.kind || (w.runner.kind === "specific" && !w.runner.name)) && t("Choose the runner this modpack is for"),
@@ -126,6 +172,11 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
   const missing = lacks[step]!;
 
   const publish = async () => {
+    if (!gh?.login) {
+      pendingPublish.current = true;
+      setLoginOpen(true);
+      return;
+    }
     setBusy(true);
     await s.attempt(async () => {
       const mods = w.mods.map((m) => {
@@ -140,7 +191,7 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
         id: packId,
         name: w.name.trim(),
         about: w.about.trim(),
-        creator: w.creator.trim() || "anonymous",
+        creator: creatorName || "anonymous",
         runner: w.runner,
         intensity: w.intensity,
         version: id ? (w.base ?? 1) + 1 : 1,
@@ -161,11 +212,15 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
     }, id ? "投稿文件已生成" : "模组包投稿文件已生成");
     setBusy(false);
   };
+  publishRef.current = publish;
   const next = () => {
     if (missing.length) return setTried(true);
     setTried(false);
     if (step < 3) setStep(step + 1);
-    else void publish();
+    else if (!gh?.login) {
+      pendingPublish.current = true;
+      setLoginOpen(true);
+    } else void publish();
   };
 
   return (
@@ -395,6 +450,7 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
               </label>
             )}
             <p className="soft">{id ? t("Everyone who opens or installs this modpack gets this version from now on.") : t("Everyone with Palm can see and install it. No mod files are uploaded: each mod still comes from its author.")}</p>
+            <p className="soft">发布模组包必须登录 GitHub 账号。{gh?.login ? <>当前已登录：<b>{gh.login}</b>。</> : <>当前未登录，点击上传时会提示登录。</>}</p>
             <p className="soft">点击下一步会把模组包保存为投稿 JSON，并打开作者「孤独的狼」的 GitHub Issue 页面；在 Issue 中提交（必要时把 JSON 拖进附件区），作者合并进仓库 docs/modpacks 后所有玩家都能在模组包预览中看到。</p>
           </>
         )}
@@ -427,6 +483,88 @@ export function PackEditor({ id, onBack, onDone }: { /** Null: a new one. */ id:
           }}
           onClose={() => setAdding(null)}
         />
+      )}
+      {loginOpen && (
+        <Modal
+          wide
+          glass
+          title="登录 GitHub 后发布模组包"
+          onClose={() => {
+            setLoginOpen(false);
+            setGhCode(null);
+            void api.githubDeviceCancel().catch(() => {});
+          }}
+          foot={
+            <>
+              <Button icon={<ArrowLeft size={15} />} onClick={() => { setLoginOpen(false); setGhCode(null); void api.githubDeviceCancel().catch(() => {}); }}>
+                暂不登录
+              </Button>
+              <Button
+                icon={<ExternalLink size={15} />}
+                onClick={() => void s.attempt(() => api.openUrl(TOKEN_PAGE))}
+              >
+                打开 GitHub 创建 Token 页面
+              </Button>
+            </>
+          }
+        >
+          <p className="soft">
+            模组包发布必须登录 GitHub 账号。登录信息保存在 Windows 凭据管理器，仅用于识别投稿作者；发布时仍会打开预填好的 GitHub Issue 页面，由你的 GitHub 账号提交。
+          </p>
+          {gh?.login ? (
+            <>
+              <p>
+                当前已登录：<b>{gh.login}</b>
+              </p>
+              <div className="row">
+                <Button
+                  kind="main"
+                  icon={<Check size={15} />}
+                  onClick={() => {
+                    pendingPublish.current = false;
+                    setLoginOpen(false);
+                    void publishRef.current();
+                  }}
+                >
+                  已登录，继续发布
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <label className="field">
+                GitHub 访问令牌（Token）
+                <input
+                  type="password"
+                  value={ghToken}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="粘贴 GitHub Token（无需勾选任何权限即可登录）"
+                  onChange={(e) => setGhToken(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && void signInToken()}
+                />
+              </label>
+              <div className="row">
+                <Button kind="main" busy={ghBusy} disabled={!ghToken.trim()} onClick={() => void signInToken()}>
+                  使用 Token 登录
+                </Button>
+                {gh?.device && !ghCode && (
+                  <Button busy={ghBusy} onClick={() => void signInDevice()}>
+                    使用 GitHub 设备码登录
+                  </Button>
+                )}
+              </div>
+              {ghCode && (
+                <p className="soft">
+                  在浏览器打开的 GitHub 页面输入此设备码：<kbd className="code">{ghCode.userCode}</kbd>（正在等待你确认…）
+                </p>
+              )}
+              <p className="soft">
+                还没有 Token？点下方「打开 GitHub 创建 Token 页面」，登录 GitHub 后生成一个 Token 并复制粘贴到上面即可。
+              </p>
+            </>
+          )}
+        </Modal>
       )}
       {submitted && (
         <Modal
