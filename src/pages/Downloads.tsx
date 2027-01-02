@@ -239,6 +239,9 @@ export function Downloads() {
         onChange={(v) => s.setView("downloads", v)}
         items={[["all", t("All"), s.items.length], ...parts.map(([id, name, list]) => [id, name, list.length] as [string, string, number])]}
       />
+      <p className="soft dl-assure">
+        <ShieldCheck size={14} aria-hidden /> 下载稳定性已开启：暂停、关闭程序或网络中断后，继续下载会从已下载的字节自动断点续传；GitHub 文件会同时探测直连与各镜像的真实速度并自动选择最快线路；大文件支持多连接并行分段下载，校验通过后才会保留文件。
+      </p>
       {!s.items.length ? (
         <Empty title={t("No downloads")} text={t("Anything Palm downloads shows up here.")}>
           <Button kind="main" onClick={() => s.go("discover")}>

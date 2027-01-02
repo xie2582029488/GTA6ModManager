@@ -1,9 +1,10 @@
 // Multiplayer platforms hub: FasterMP is built in, other GTA 6 multiplayer projects found online can be
 // picked by the player. Nothing is downloaded or launched from here; every button opens the official page.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, Copy, ExternalLink, Gamepad2, Globe2, Info, Radio, RefreshCw, Search, Server, ShieldAlert, Users } from "lucide-react";
-import { api, type MpServer, type MpServerList } from "../api";
-import { Button, Empty, Head, Switch, useStore } from "../ui";
+import { Check, CheckCircle2, Copy, ExternalLink, Gamepad2, Globe2, Info, Play, Radio, RefreshCw, Search, Server, ShieldAlert, Star, Users } from "lucide-react";
+import { api, type MpLocal, type MpServer, type MpServerList } from "../api";
+import { Button, Empty, Head, Modal, Switch, useStore } from "../ui";
+import { useLiveText } from "../live";
 
 type Platform = {
   id: string;
@@ -213,6 +214,106 @@ const serverKinds = (s: MpServer) => {
   };
 };
 
+const FAV_KEY = "palm.mp.favs.v1";
+const serverId = (it: MpServer) => `${it.join}\u0001${it.name}`;
+const readFavs = (): string[] => {
+  try {
+    const v = JSON.parse(localStorage.getItem(FAV_KEY) ?? "null");
+    if (Array.isArray(v)) return v.filter((x) => typeof x === "string");
+  } catch {
+    // ignore
+  }
+  return [];
+};
+const saveFavs = (ids: string[]) => {
+  try {
+    localStorage.setItem(FAV_KEY, JSON.stringify(ids));
+  } catch {
+    // ignore
+  }
+};
+
+/** Server detail dialog: live-translates the name and description, shows full tags/stats and copy/favorite actions. */
+function ServerDetail({ server, onClose, fav, onFav }: { server: MpServer; onClose: () => void; fav: boolean; onFav: () => void }) {
+  const s = useStore();
+  const nm = useLiveText(server.name);
+  const ds = useLiveText(server.description);
+  const labels = server.tags.map(tagLabel).filter(Boolean).slice(0, 12);
+  return (
+    <Modal
+      title="服务器详情"
+      onClose={onClose}
+      glass
+      wide
+      foot={
+        <>
+          <Button icon={<ExternalLink size={14} />} onClick={() => void api.openUrl("https://fastermp.app/servers")}>
+            在官网查看
+          </Button>
+          <Button kind="main" onClick={onClose}>
+            关闭
+          </Button>
+        </>
+      }
+    >
+      <div className="mps-detail">
+        <div className="mps-detail-head">
+          <div>
+            <h3>{nm.shown || server.name}</h3>
+            {nm.shown && nm.shown !== server.name && <small className="soft">原名：{server.name}</small>}
+          </div>
+          <button type="button" className={`mps-fav big ${fav ? "on" : ""}`} onClick={onFav} title={fav ? "取消收藏" : "收藏服务器"} aria-pressed={fav}>
+            <Star size={18} fill={fav ? "currentColor" : "none"} />
+          </button>
+        </div>
+        <div className="mps-detail-stats">
+          <span>
+            <b>{server.players}</b> 在线玩家
+          </span>
+          <span>
+            <b>{server.maxPlayers > 0 ? server.maxPlayers : "?"}</b> 最大玩家
+          </span>
+          {server.version != null && (
+            <span>
+              <b>v{server.version}</b> 协议版本
+            </span>
+          )}
+        </div>
+        {!!labels.length && (
+          <div className="mps-detail-tags">
+            {labels.map((l) => (
+              <i key={l} className="mps-tag">
+                {l}
+              </i>
+            ))}
+          </div>
+        )}
+        <div className="mps-detail-desc">
+          <b>服务器简介</b>
+          <p>{ds.shown || "该服务器没有提供简介。"}</p>
+          {ds.state === "busy" && <small className="soft">简介正在自动翻译为中文…</small>}
+          {ds.shown && ds.shown !== server.description && (
+            <details>
+              <summary className="soft">查看原文</summary>
+              <p className="soft">{server.description}</p>
+            </details>
+          )}
+        </div>
+        <div className="mps-detail-join">
+          <span className="soft">加入地址</span>
+          <code>{server.join || "未公开地址"}</code>
+          <Button icon={<Copy size={14} />} disabled={!server.join} onClick={() => void s.attempt(() => navigator.clipboard.writeText(server.join), `已复制服务器地址：${server.join}`)}>
+            复制地址
+          </Button>
+        </div>
+        <p className="soft mps-note">
+          <Info size={14} aria-hidden /> 进入服务器需要已安装 FasterMP 客户端；复制地址后可在游戏内按 F8 打开服务器浏览器按地址加入。
+        </p>
+      </div>
+    </Modal>
+  );
+}
+
 /** Live preview of FasterMP's public server list. */
 function ServerList() {
   const s = useStore();
@@ -223,6 +324,16 @@ function ServerList() {
   const [kind, setKind] = useState<"all" | "rp" | "free" | "race" | "zh">("all");
   const [sort, setSort] = useState<"players" | "slots" | "new" | "name">("players");
   const [showAll, setShowAll] = useState(false);
+  const [favs, setFavs] = useState<string[]>(readFavs);
+  const [onlyFav, setOnlyFav] = useState(false);
+  const [onlyZh, setOnlyZh] = useState(false);
+  const [onlyOnline, setOnlyOnline] = useState(false);
+  const [detail, setDetail] = useState<MpServer | null>(null);
+  const [local, setLocal] = useState<MpLocal | null>(null);
+  const [launching, setLaunching] = useState(false);
+
+  const runnerDir = s.boot.runner?.dir ?? null;
+  const gameDir = s.boot.settings.gameDir ?? null;
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setBusy(true);
@@ -238,17 +349,37 @@ function ServerList() {
 
   useEffect(() => {
     void load();
+    void api.mpLocal(runnerDir, gameDir).then(setLocal, () => setLocal(null));
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void load(true);
     }, 60000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, runnerDir, gameDir]);
+
+  const toggleFav = (it: MpServer) => {
+    const id = serverId(it);
+    setFavs((was) => {
+      const next = was.includes(id) ? was.filter((x) => x !== id) : [...was, id];
+      saveFavs(next);
+      return next;
+    });
+  };
+
+  const launch = async () => {
+    if (launching) return;
+    setLaunching(true);
+    await s.attempt(() => api.mpLaunchFastermp(runnerDir, gameDir), "已启动 FasterMP 客户端");
+    setLaunching(false);
+  };
 
   const items = useMemo(() => {
     if (!data) return [];
     const needle = q.trim().toLowerCase();
     const filtered = data.items.filter((it) => {
       if (needle && !`${it.name} ${it.description} ${it.tags.join(" ")} ${it.join}`.toLowerCase().includes(needle)) return false;
+      if (onlyFav && !favs.includes(serverId(it))) return false;
+      if (onlyZh && !serverKinds(it).zh) return false;
+      if (onlyOnline && it.players <= 0) return false;
       if (kind === "all") return true;
       return serverKinds(it)[kind];
     });
@@ -258,9 +389,11 @@ function ServerList() {
     else if (sort === "new") scored.sort((a, b) => (b.since ?? 0) - (a.since ?? 0) || b.players - a.players);
     else scored.sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
     return scored;
-  }, [data, q, kind, sort]);
+  }, [data, q, kind, sort, favs, onlyFav, onlyZh, onlyOnline]);
 
-  const limit = showAll ? 120 : 8;
+  // Virtual-ish pagination for the full list: show 8 in preview, 30 more per "load more" click.
+  const [pageSize, setPageSize] = useState(8);
+  const limit = showAll ? pageSize : 8;
   const preview = items.slice(0, limit);
   const updated = data ? new Date(data.fetchedAt * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : "";
 
@@ -290,8 +423,37 @@ function ServerList() {
         </div>
       </div>
 
+      <div className={`mps-local ${local?.installed ? "ok" : ""}`}>
+        {local?.installed ? (
+          <>
+            <CheckCircle2 size={16} aria-hidden />
+            <span>
+              已检测到 FasterMP 客户端：<code title={local.path ?? ""}>{local.path}</code>
+            </span>
+            <div className="mp-links">
+              <Button icon={<ExternalLink size={14} />} onClick={() => local.path && void s.attempt(() => api.reveal(local.path!), "已在文件管理器中定位")}>
+                打开所在目录
+              </Button>
+              <Button kind="main" icon={<Play size={14} />} busy={launching} onClick={() => void launch()}>
+                启动 FasterMP
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <Info size={16} aria-hidden />
+            <span>
+              未在启动器或游戏目录检测到 FasterMP 客户端（FasterMP.exe）。{local?.searched.length ? `已搜索：${local.searched.join("、")}` : "可先设置启动器目录。"}
+            </span>
+            <Button icon={<ExternalLink size={14} />} onClick={() => void api.openUrl("https://fastermp.app/download")}>
+              去官网下载
+            </Button>
+          </>
+        )}
+      </div>
+
       <p className="soft mps-intro">
-        直接读取 FasterMP 官方公开 API 的服务器列表预览：共 {data?.items.length ?? "…"} 个服务器参与排序，按在线人数从高到低显示前 8 个；可以搜索、筛选类型并展开更多。
+        直接读取 FasterMP 官方公开 API 的服务器列表预览：共 {data?.items.length ?? "…"} 个服务器参与排序，按在线人数从高到低显示前 8 个；可以搜索、筛选类型、收藏服务器、查看翻译后的详情并分页展开更多。
       </p>
 
       <div className="mps-controls">
@@ -327,6 +489,23 @@ function ServerList() {
         </select>
       </div>
 
+      <div className="mps-toggles">
+        <button type="button" className={`mps-toggle ${onlyOnline ? "on" : ""}`} aria-pressed={onlyOnline} onClick={() => setOnlyOnline((v) => !v)}>
+          只看有玩家
+        </button>
+        <button type="button" className={`mps-toggle ${onlyZh ? "on" : ""}`} aria-pressed={onlyZh} onClick={() => setOnlyZh((v) => !v)}>
+          只看中文
+        </button>
+        <button type="button" className={`mps-toggle ${onlyFav ? "on" : ""}`} aria-pressed={onlyFav} onClick={() => setOnlyFav((v) => !v)}>
+          <Star size={13} fill={onlyFav ? "currentColor" : "none"} /> 只看收藏（{favs.length}）
+        </button>
+        {(q || kind !== "all" || onlyOnline || onlyZh || onlyFav) && (
+          <button type="button" className="mps-toggle clear" onClick={() => (setQ(""), setKind("all"), setOnlyOnline(false), setOnlyZh(false), setOnlyFav(false))}>
+            清除全部筛选
+          </button>
+        )}
+      </div>
+
       {err && (
         <p className="mps-warn" role="alert">
           {data ? `刷新失败，当前显示上次获取的结果：${err}` : `获取服务器列表失败：${err}`}
@@ -338,34 +517,45 @@ function ServerList() {
           <RefreshCw size={15} className="spin" aria-hidden /> 正在从 fastermp.app 获取服务器列表…
         </p>
       ) : data && items.length === 0 ? (
-        <Empty title="没有匹配的服务器" text={q || kind !== "all" ? "换个关键词或筛选条件再试试。" : "FasterMP 当前没有公开服务器。"} />
+        <Empty title="没有匹配的服务器" text={q || kind !== "all" || onlyFav || onlyZh || onlyOnline ? "换个关键词或筛选条件再试试。" : "FasterMP 当前没有公开服务器。"} />
       ) : (
         <div className="mps-list">
           {preview.map((it, i) => {
             const labels = it.tags.map(tagLabel).filter(Boolean).slice(0, 5);
+            const fav = favs.includes(serverId(it));
             return (
               <article key={`${it.join}-${it.name}-${i}`} className="mps-row">
-                <div className="mps-main">
-                  <div className="mps-name-line">
-                    <b title={it.name}>{it.name}</b>
+                <span className="mps-main">
+                  <span className="mps-name-line">
+                    <button type="button" className="mps-name-btn" title="查看服务器详情与翻译简介" onClick={() => setDetail(it)}>
+                      {it.name}
+                    </button>
                     {it.version != null && <i className="mps-ver">v{it.version}</i>}
                     {labels.map((l) => (
                       <i key={l} className="mps-tag">
                         {l}
                       </i>
                     ))}
-                  </div>
-                  {it.description && <p className="mps-desc">{it.description}</p>}
-                </div>
+                  </span>
+                  {it.description && <span className="mps-desc">{it.description}</span>}
+                </span>
                 <div className="mps-count" title="在线玩家 / 最大玩家数">
                   <b>{it.players}</b>
                   <small>/ {it.maxPlayers > 0 ? it.maxPlayers : "?"}</small>
                 </div>
                 <div className="mps-addr">
-                  <code title={it.join}>{it.join || "未公开地址"}</code>
-                  <Button icon={<Copy size={14} />} disabled={!it.join} onClick={() => void s.attempt(() => navigator.clipboard.writeText(it.join), `已复制服务器地址：${it.join}`)}>
-                    复制地址
-                  </Button>
+                  <div className="mps-addr-top">
+                    <button type="button" className={`mps-fav ${fav ? "on" : ""}`} onClick={() => toggleFav(it)} title={fav ? "取消收藏" : "收藏服务器"} aria-label={fav ? "取消收藏" : "收藏服务器"} aria-pressed={fav}>
+                      <Star size={14} fill={fav ? "currentColor" : "none"} />
+                    </button>
+                    <code title={it.join}>{it.join || "未公开地址"}</code>
+                  </div>
+                  <div className="mp-links">
+                    <Button onClick={() => setDetail(it)}>详情</Button>
+                    <Button icon={<Copy size={14} />} disabled={!it.join} onClick={() => void s.attempt(() => navigator.clipboard.writeText(it.join), `已复制服务器地址：${it.join}`)}>
+                      复制地址
+                    </Button>
+                  </div>
                 </div>
               </article>
             );
@@ -376,11 +566,24 @@ function ServerList() {
       {data && (
         <div className="mps-more">
           <span className="soft">
-            显示 {preview.length} / {items.length} 个服务器{showAll && items.length > 120 ? "（最多展开 120 个，请用搜索缩小范围）" : ""}
+            显示 {preview.length} / {items.length} 个服务器{showAll && items.length > limit ? `（已加载 ${limit} 个）` : ""}
           </span>
           <div className="mp-links">
             {items.length > 8 && (
-              <Button onClick={() => setShowAll((v) => !v)}>{showAll ? "收起为预览" : `展开更多（共 ${items.length} 个）`}</Button>
+              <Button
+                onClick={() => {
+                  if (!showAll) {
+                    setShowAll(true);
+                    setPageSize(38);
+                  } else if (pageSize < items.length) {
+                    setPageSize((n) => n + 30);
+                  } else {
+                    setShowAll(false);
+                  }
+                }}
+              >
+                {!showAll ? `展开更多（共 ${items.length} 个）` : pageSize < items.length ? `再加载 30 个（已显示 ${preview.length}）` : "收起为预览"}
+              </Button>
             )}
             <Button icon={<ExternalLink size={14} />} onClick={() => void api.openUrl("https://fastermp.app/servers")}>
               在官网查看完整列表
@@ -390,8 +593,10 @@ function ServerList() {
       )}
 
       <p className="soft mps-note">
-        <Info size={14} aria-hidden /> 进入服务器需要先安装 FasterMP 客户端（见下方 FasterMP 平台卡片）；服务器名称与简介来自官方接口，包含多国语言原文。点击「复制地址」后可在游戏内 F8 服务器浏览器按地址加入，或直接从官网复制。
+        <Info size={14} aria-hidden /> 进入服务器需要先安装 FasterMP 客户端（见上方本机检测与下方平台卡片）；服务器名称与简介来自官方接口，包含多国语言原文，点击服务器名称可在详情里查看自动翻译。点击「复制地址」后可在游戏内 F8 服务器浏览器按地址加入。
       </p>
+
+      {detail && <ServerDetail server={detail} onClose={() => setDetail(null)} fav={favs.includes(serverId(detail))} onFav={() => toggleFav(detail)} />}
     </section>
   );
 }

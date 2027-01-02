@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Bot, Boxes, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, ScrollText, Layers, Minus, Package as PackageIcon, Play, Search, Settings as Gear, Square, TriangleAlert, Users, X } from "lucide-react";
@@ -14,33 +14,34 @@ import { Splash, type Stage } from "./Splash";
 import { Button, Ctx, inUse, Modal, playLabel, shownList, type Page, type Store } from "./ui";
 import { Logo } from "./Logo";
 import { Home } from "./pages/Home";
-import { Discover } from "./pages/Discover";
-import { Details } from "./pages/Details";
-import { Library } from "./pages/Library";
-import { Packages } from "./pages/Packages";
-import { Modpacks } from "./pages/Modpacks";
-import { Downloads } from "./pages/Downloads";
-import { SettingsPage } from "./pages/Settings";
+// Heavy pages are split into their own chunks and loaded on first visit (keeps the start screen fast).
+const Discover = lazy(() => import("./pages/Discover").then((m) => ({ default: m.Discover })));
+const Details = lazy(() => import("./pages/Details").then((m) => ({ default: m.Details })));
+const Library = lazy(() => import("./pages/Library").then((m) => ({ default: m.Library })));
+const Packages = lazy(() => import("./pages/Packages").then((m) => ({ default: m.Packages })));
+const Modpacks = lazy(() => import("./pages/Modpacks").then((m) => ({ default: m.Modpacks })));
+const Downloads = lazy(() => import("./pages/Downloads").then((m) => ({ default: m.Downloads })));
+const SettingsPage = lazy(() => import("./pages/Settings").then((m) => ({ default: m.SettingsPage })));
 import { Setup } from "./pages/Setup";
+const Faq = lazy(() => import("./pages/Faq").then((m) => ({ default: m.Faq })));
+const KeysPage = lazy(() => import("./pages/Keys").then((m) => ({ default: m.KeysPage })));
+const Runners = lazy(() => import("./pages/Runners").then((m) => ({ default: m.Runners })));
+const AiChat = lazy(() => import("./pages/AiChat").then((m) => ({ default: m.AiChat })));
+const Multiplayer = lazy(() => import("./pages/Multiplayer").then((m) => ({ default: m.Multiplayer })));
 import { AskDialog } from "./pages/Ask";
-import { Faq } from "./pages/Faq";
-import { KeysPage } from "./pages/Keys";
 import { DeckKeeper } from "./pages/StreamDeck";
 import { Finder } from "./pages/Finder";
 import { Notes } from "./pages/Notes";
 import { ModTranslatePrompt } from "./pages/ModTranslate";
-import { Multiplayer } from "./pages/Multiplayer";
 import { VodkaWarning } from "./pages/Vodka";
 import { WarningsNote } from "./pages/Warnings";
 import { CrashReports } from "./pages/CrashReports";
 import { Legal } from "./pages/Legal";
-import { Runners } from "./pages/Runners";
 import { AskAi, type AiCase } from "./pages/AskAi";
 import { crashDraft, Report } from "./pages/Report";
 import { Suggest } from "./pages/Suggest";
 import { Inbox, InboxGuide } from "./pages/Inbox";
 import { Preflight } from "./Preflight";
-import { AiChat } from "./pages/AiChat";
 import { note, reported, setReported } from "./problems";
 import { reportIssueUrl } from "./repo";
 
@@ -1012,6 +1013,7 @@ export function App() {
             {wide && <small className="ver">GTA6 模组管理器 {versionText(boot)}</small>}
           </nav>
           <main ref={main} key={mod ?? page}>
+            <Suspense fallback={<p className="soft page-loading">正在加载页面…</p>}>
             {mod ? (
               <Details uid={mod} near={near.current[trail.length - 1] ?? null} onBack={() => setTrail((t) => t.slice(0, -1))} />
             ) : page === "home" ? (
@@ -1039,6 +1041,7 @@ export function App() {
             ) : (
               <SettingsPage />
             )}
+            </Suspense>
           </main>
         </div>
       )}

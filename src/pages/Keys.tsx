@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pencil, Search } from "lucide-react";
+import { Copy, Download, Pencil, Search, Share2, Upload, Wand2 } from "lucide-react";
 import { api, VICEHOOK, type KeyUse, type ModKeys } from "../api";
 import { Button, Head, Modal, Switch, useStore } from "../ui";
 import { fields, setValue } from "../ini";
@@ -518,6 +518,12 @@ function Keys() {
   const [withOff, setWithOff] = useState(false);
   const [query, setQuery] = useState("");
   const [onlyClash, setOnlyClash] = useState(false);
+  const [onlyEditable, setOnlyEditable] = useState(false);
+  const [fixing, setFixing] = useState(false);
+  const [schemeOpen, setSchemeOpen] = useState(false);
+  const [schemeCode, setSchemeCode] = useState("");
+  const [schemeImportText, setSchemeImportText] = useState("");
+  const [schemeBusy, setSchemeBusy] = useState<"" | "export" | "import">("");
   // One switched here stays in the list until the page is left, so the switch does not vanish under the mouse.
   const [touched, setTouched] = useState<string[]>([]);
   const mark = (m: ModKeys, k: KeyUse) => `${m.uid}|${k.path}|${k.action}`;
@@ -552,6 +558,7 @@ function Keys() {
       const modHit = !q || m.name.toLowerCase().includes(q) || modName(m).toLowerCase().includes(q);
       const keys = m.keys.filter((k) => {
         if (onlyClash && !isConflict(k)) return false;
+        if (onlyEditable && !canEdit(k, m)) return false;
         if (modHit) return true;
         return `${k.key} ${keyLabel(k.key)} ${k.action} ${t(k.action)} ${actionText(k)}`.toLowerCase().includes(q);
       });
@@ -608,6 +615,104 @@ function Keys() {
     if (done) await s.reload();
     return done;
   };
+
+  // ---- Conflict plans: recommend free keys and move only editable ("可修改") uses. ----
+  type KeyUseRef = { m: ModKeys; k: KeyUse };
+  type Move = KeyUseRef & { to: string };
+  type Plan = { key: string; names: string[]; moves: Move[]; unfixable: boolean };
+  const usedKeys = new Set<string>();
+  const grouped = new Map<string, KeyUseRef[]>();
+  for (const m of all) {
+    if (!m.on) continue;
+    for (const k of m.keys) {
+      if (!k.key || k.off || k.inside) continue;
+      usedKeys.add(k.key.toUpperCase());
+      const list = grouped.get(k.key) ?? [];
+      list.push({ m, k });
+      grouped.set(k.key, list);
+    }
+  }
+  const freePool = [
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "Insert", "Home", "End", "PageUp", "PageDown", "Delete",
+    "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9",
+  ].filter((x) => !usedKeys.has(x.toUpperCase()));
+  const conflictPlans: Plan[] = [];
+  for (const [key, list] of grouped) {
+    const modUids = [...new Set(list.map((x) => x.m.uid))];
+    if (modUids.length <= 1) continue;
+    const editable = list.filter((x) => canEdit(x.k, x.m));
+    const readonly = list.filter((x) => !canEdit(x.k, x.m));
+    const movable = readonly.length > 0 ? editable : editable.slice(1);
+    const moves: Move[] = [];
+    let unfixable = movable.length === 0;
+    for (const x of movable) {
+      const to = freePool.shift();
+      if (!to) {
+        unfixable = true;
+        break;
+      }
+      moves.push({ ...x, to });
+    }
+    const names = [...new Set(list.map((x) => modName(x.m)))];
+    conflictPlans.push({ key, names, moves, unfixable });
+  }
+  const fixablePlans = conflictPlans.filter((p) => !p.unfixable && p.moves.length > 0);
+
+  const applyPlan = async (plan: Plan, quiet = false) => {
+    let ok = 0;
+    for (const mv of plan.moves) {
+      if (await rebind(mv.m, mv.k, mv.to)) ok++;
+    }
+    if (!quiet) s.toast(ok === plan.moves.length ? `已修复 ${keyLabel(plan.key)} 冲突：${ok} 个按键已改为推荐空闲键` : `已修复 ${ok}/${plan.moves.length} 个冲突按键，其余未能写入`);
+    return ok;
+  };
+  const fixOne = async (plan: Plan) => {
+    if (fixing || running || plan.unfixable) return;
+    setFixing(true);
+    await applyPlan(plan);
+    setAll(await api.keybindings().catch(() => all));
+    setFixing(false);
+  };
+  const fixAll = async () => {
+    if (fixing || running || !fixablePlans.length) return;
+    setFixing(true);
+    let total = 0;
+    let expected = 0;
+    for (const plan of fixablePlans) {
+      expected += plan.moves.length;
+      total += await applyPlan(plan, true);
+    }
+    setAll(await api.keybindings().catch(() => all));
+    setFixing(false);
+    s.toast(total === expected ? `已一键修复全部 ${fixablePlans.length} 组冲突，共改键 ${total} 个` : `已修复 ${total}/${expected} 个冲突按键，其余未能写入`, total !== expected);
+  };
+
+  const exportScheme = async () => {
+    if (schemeBusy) return;
+    setSchemeBusy("export");
+    await s.attempt(async () => {
+      const code = await api.keysSchemeExport();
+      setSchemeCode(code);
+      setSchemeOpen(true);
+      await navigator.clipboard.writeText(code).catch(() => {});
+    }, "已生成并复制按键方案分享码");
+    setSchemeBusy("");
+  };
+  const importScheme = async () => {
+    if (schemeBusy || !schemeImportText.trim()) return;
+    setSchemeBusy("import");
+    await s.attempt(async () => {
+      const n = await api.keysSchemeImport(schemeImportText.trim());
+      setAll(await api.keybindings());
+      await s.reload();
+      setSchemeOpen(false);
+      setSchemeImportText("");
+      s.toast(`已导入 ${n} 项按键方案设置（管理器覆盖/启动器按键）`);
+    });
+    setSchemeBusy("");
+  };
+
   return (
     <>
       <InGame all={all} now={now} setNow={setNow} />
@@ -643,8 +748,54 @@ function Keys() {
         <Button kind={onlyClash ? "main" : "plain"} onClick={() => setOnlyClash(!onlyClash)}>
           {onlyClash ? "仅显示冲突键" : "显示冲突键"}{twice.length > 0 ? ` (${twice.length})` : ""}
         </Button>
+        <Button kind={onlyEditable ? "main" : "plain"} onClick={() => setOnlyEditable(!onlyEditable)}>
+          {onlyEditable ? "仅显示可修改按键" : "只看可修改按键"}
+        </Button>
+        <Button icon={<Share2 size={15} />} busy={schemeBusy === "export"} onClick={() => void exportScheme()}>
+          导出按键方案
+        </Button>
+        <Button icon={<Download size={15} />} onClick={() => setSchemeOpen(true)}>
+          导入按键方案
+        </Button>
         <small className="soft">显示 {totalShown} 个快捷键</small>
       </div>
+      {conflictPlans.length > 0 && (
+        <section className="keys-fix" aria-label="按键冲突修复">
+          <div className="keys-fix-head">
+            <div>
+              <b>
+                <Wand2 size={15} aria-hidden /> 冲突推荐空闲键
+              </b>
+              <small className="soft">只自动修改可修改按键；仅限游戏内的按键保持只读。空闲键优先级：F1–F12 → Insert/Home/End/PageUp/PageDown/Delete → 小键盘 0–9。</small>
+            </div>
+            <Button kind="main" icon={<Wand2 size={15} />} busy={fixing} disabled={running || !fixablePlans.length} onClick={() => void fixAll()}>
+              一键修复全部冲突（{fixablePlans.reduce((n, p) => n + p.moves.length, 0)} 个按键）
+            </Button>
+          </div>
+          <ul className="keys-fix-list">
+            {conflictPlans.map((p) => (
+              <li key={p.key} className={p.unfixable ? "unfixable" : ""}>
+                <div>
+                  <kbd>{keyLabel(p.key)}</kbd>
+                  <span title={p.names.join("、")}>{p.names.join(" / ")}</span>
+                  {p.unfixable ? (
+                    <small className="warn-text">{p.moves.length === 0 ? "冲突按键均为仅限游戏内/不可修改，无法自动改键，请在游戏内模组菜单中调整。" : "空闲键不足，无法自动修复。"}</small>
+                  ) : (
+                    <small className="soft">
+                      推荐：{p.moves.map((mv) => `${modName(mv.m)}「${t(mv.k.action)}」→ ${keyLabel(mv.to)}`).join("；")}
+                    </small>
+                  )}
+                </div>
+                {!p.unfixable && (
+                  <Button busy={fixing} disabled={running || fixing} onClick={() => void fixOne(p)}>
+                    修复本组
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {visible.length ? (
         <ul className="keys-list">
           {visible.map(({ m, keys }) => {
@@ -708,9 +859,23 @@ function Keys() {
                       <Switch on={!k.off} disabled={running} label={t("{option} in {name}", { option: k.action, name: modName(m) })} onChange={(on) => (on && !k.back ? setEdit({ mod: m, use: k }) : turn(m, [k], on))} />
                     ) : ofHook(m, k) ? (
                       <Switch on={!k.off} disabled={running} label={t("{option} in {name}", { option: t(k.action), name: modName(m) })} onChange={(on) => flip(m, [k], on, () => api.hookKeys(on, k.action))} />
+                    ) : k.origin === "text" || ofScript(k) ? (
+                      <span className="keys-readonly-act">
+                        <i className="no-switch" title={why(k)}>
+                          {t("only in game")}
+                        </i>
+                        <button
+                          type="button"
+                          className="src-link"
+                          title="打开该模组页面；仅限游戏内的按键请在游戏内模组自己的菜单中修改"
+                          onClick={() => (m.uid === "runner" ? s.go("runners") : s.openMod(m.uid))}
+                        >
+                          去模组菜单修改
+                        </button>
+                      </span>
                     ) : (
                       <i className="no-switch" title={why(k)}>
-                        {k.origin === "runner" ? "可修改" : k.origin === "text" || ofScript(k) ? t("only in game") : ""}
+                        {k.origin === "runner" ? "可修改" : ""}
                       </i>
                     )}
                   </li>
@@ -728,7 +893,7 @@ function Keys() {
           })}
         </ul>
       ) : (
-        query || onlyClash ? <p className="soft">没有匹配的快捷键。</p> : !all.length && <p className="soft">{t("No installed mod names a key.")}</p>
+        query || onlyClash || onlyEditable ? <p className="soft">没有匹配的快捷键。</p> : !all.length && <p className="soft">{t("No installed mod names a key.")}</p>
       )}
       </section>
       <Keyboard
@@ -762,6 +927,63 @@ function Keys() {
             void s.reload();
           }}
         />
+      )}
+      {schemeOpen && (
+        <Modal
+          title="按键方案分享码"
+          onClose={schemeBusy ? () => {} : () => setSchemeOpen(false)}
+          locked={!!schemeBusy}
+          wide
+          glass
+          foot={
+            <>
+              <Button disabled={!!schemeBusy} onClick={() => setSchemeOpen(false)}>
+                关闭
+              </Button>
+              <Button kind="main" icon={<Upload size={15} />} busy={schemeBusy === "import"} disabled={!!schemeBusy || !schemeImportText.trim()} onClick={() => void importScheme()}>
+                导入分享码
+              </Button>
+            </>
+          }
+        >
+          <div className="keys-scheme">
+            <div>
+              <b>导出当前按键方案</b>
+              <p className="soft">
+                分享码包含启动器按键与「管理器按键覆盖」等可移植设置，不含模组文件与游戏内模组配置；导入后会合并到本机覆盖，仅影响管理器显示/启动器按键。
+              </p>
+              <div className="keys-scheme-code">
+                <textarea readOnly value={schemeCode} rows={3} placeholder="点击下方「生成并复制」获取分享码" spellCheck={false} />
+                <Button
+                  icon={<Copy size={15} />}
+                  disabled={!schemeCode}
+                  onClick={() => void s.attempt(() => navigator.clipboard.writeText(schemeCode), "已复制按键方案分享码")}
+                >
+                  复制分享码
+                </Button>
+                <Button
+                  busy={schemeBusy === "export"}
+                  onClick={() => {
+                    if (schemeBusy) return;
+                    setSchemeBusy("export");
+                    void s.attempt(async () => {
+                      const code = await api.keysSchemeExport();
+                      setSchemeCode(code);
+                      await navigator.clipboard.writeText(code).catch(() => {});
+                    }, "已生成并复制按键方案分享码").then(() => setSchemeBusy(""));
+                  }}
+                >
+                  生成并复制
+                </Button>
+              </div>
+            </div>
+            <div>
+              <b>导入分享码</b>
+              <p className="soft">把别人分享的 G6K1: 开头分享码粘贴到这里；导入会合并覆盖，之后可在按键列表核对结果。</p>
+              <textarea value={schemeImportText} onChange={(e) => setSchemeImportText(e.target.value)} rows={3} placeholder="粘贴 G6K1:... 分享码" spellCheck={false} />
+            </div>
+          </div>
+        </Modal>
       )}
     </>
   );

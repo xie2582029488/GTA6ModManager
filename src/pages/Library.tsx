@@ -522,6 +522,20 @@ export function Library() {
   const [look, setLook] = useState(localStorage.getItem(VIEW_KEY) === "rows" ? "rows" : "tiles");
   const [rollbacks, setRollbacks] = useState<Rollback[]>([]);
   const [rolling, setRolling] = useState("");
+  // Progressive pagination for large libraries: only the first N cards are mounted, with "load more".
+  const [limit, setLimit] = useState(24);
+  type BatchItem = { recordId: string; uid: string; name: string; state: "wait" | "run" | "done" | "failed" | "rolledback"; rollbackId?: string };
+  const [batch, setBatch] = useState<BatchItem[] | null>(null);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [autoRollback, setAutoRollbackState] = useState(() => localStorage.getItem("palm.batch.autoRollback") !== "0");
+  const setAutoRollback = (on: boolean) => {
+    setAutoRollbackState(on);
+    try {
+      localStorage.setItem("palm.batch.autoRollback", on ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  };
   useEffect(() => void api.updateRollbacks().then(setRollbacks, () => setRollbacks([])), [s.tick]);
   const rollBack = async (rb: Rollback) => {
     setRolling(rb.backupId);
@@ -530,6 +544,58 @@ export function Library() {
       await s.reload();
     }, t("Rolled back to the version before the update"));
     setRolling("");
+  };
+  /** Sequential update queue: one mod at a time, tracks each mod's new Update backup, and rolls back failures when enabled. */
+  const runUpdateBatch = async (mods: Installed[]) => {
+    if (batchRunning || !mods.length) return;
+    const pre = new Map<string, string>();
+    for (const rb of await api.updateRollbacks().catch(() => [] as Rollback[])) pre.set(rb.recordId, rb.backupId);
+    const initial: BatchItem[] = mods.map((m) => ({ recordId: m.record.id, uid: m.record.info.uid, name: named(m.record.info), state: "wait" }));
+    setBatch(initial);
+    setBatchRunning(true);
+    const patch = (id: string, p: Partial<BatchItem>) => setBatch((was) => was && was.map((x) => (x.recordId === id ? { ...x, ...p } : x)));
+    const newBackup = async (recordId: string): Promise<string | undefined> => {
+      const now = await api.updateRollbacks().catch(() => [] as Rollback[]);
+      const hit = now.find((r) => r.recordId === recordId);
+      return hit && hit.backupId !== pre.get(recordId) ? hit.backupId : undefined;
+    };
+    for (const m of mods) {
+      const id = m.record.id;
+      patch(id, { state: "run" });
+      let ok = false;
+      try {
+        ok = await s.installWait({ key: m.record.info.uid, name: m.record.info.name });
+      } catch {
+        ok = false;
+      }
+      const rb = await newBackup(id);
+      if (!ok && autoRollback && rb) {
+        const restored = await s.attempt(async () => {
+          await api.restore(rb);
+          await s.reload();
+        });
+        patch(id, { state: restored ? "rolledback" : "failed", rollbackId: rb });
+      } else {
+        patch(id, { state: ok ? "done" : "failed", rollbackId: rb });
+      }
+    }
+    setBatchRunning(false);
+    await s.reload();
+    void s.checkUpdates();
+  };
+  const rollbackBatch = async () => {
+    if (!batch || batchRunning) return;
+    setBatchRunning(true);
+    await s.attempt(async () => {
+      for (const it of batch) {
+        if (!it.rollbackId || it.state === "rolledback" || it.state === "wait") continue;
+        await api.restore(it.rollbackId);
+        setBatch((was) => was && was.map((x) => (x.recordId === it.recordId ? { ...x, state: "rolledback" } : x)));
+      }
+      await s.reload();
+    }, "已回滚本轮批量更新中的模组");
+    setBatchRunning(false);
+    void s.checkUpdates();
   };
   useEffect(() => void api.placeCheck().then(setSpots, () => setSpots([])), [s.tick]);
   useEffect(() => void api.modFiles().then((f) => setLoose(f.filter((x) => !x.owner)), () => setLoose([])), [s.tick]);
@@ -586,6 +652,8 @@ export function Library() {
     .filter((m) => !top || !grounds.some((f) => f.record === m.record.id))
     .filter((m) => (!kind || typeOf(m) === kind) && words.every((w) => text(m).includes(w)))
     .sort((a, b) => by[order](a, b) || a.record.info.name.localeCompare(b.record.info.name));
+  const pageList = list.slice(0, limit);
+  useEffect(() => setLimit(24), [view, q, kind, order, look]);
   const waiting = s.installed.filter((m) => s.updates?.updates[m.record.id] && !s.jobs[m.record.info.uid] && !(s.boot.settings.loadersByHand && m.record.framework));
   const picked = s.installed.find((m) => m.record.id === shown);
   const strays = spots.length + loose.length;
@@ -723,6 +791,48 @@ export function Library() {
         </div>
       )}
       <GoneNote />
+      {batch && (
+        <section className="batch-queue" aria-label="批量更新队列">
+          <div className="batch-head">
+            <div>
+              <b>批量更新队列</b>
+              <small className="soft">
+                {batchRunning ? "正在逐个更新，同一个时间只处理一个模组（自动断点续传与镜像择优）。" : "本轮队列已结束，更新前的旧版本已自动备份，可一键回滚。"}
+              </small>
+            </div>
+            <div className="row">
+              <label className="batch-auto">
+                <input type="checkbox" checked={autoRollback} disabled={batchRunning} onChange={(e) => setAutoRollback(e.target.checked)} /> 失败时自动回滚
+              </label>
+              {!batchRunning && batch.some((x) => x.rollbackId && x.state !== "rolledback") && (
+                <Button kind="fix" busy={batchRunning} disabled={s.boot.runner?.running} onClick={() => void rollbackBatch()}>
+                  一键回滚本轮
+                </Button>
+              )}
+              {!batchRunning && (
+                <Button kind="quiet" onClick={() => setBatch(null)}>
+                  关闭队列
+                </Button>
+              )}
+            </div>
+          </div>
+          <ol className="batch-list">
+            {batch.map((it) => (
+              <li key={it.recordId} className={it.state}>
+                <span>{it.name}</span>
+                <small>
+                  {it.state === "wait" ? "等待中" : it.state === "run" ? "更新中…" : it.state === "done" ? "已更新（已自动创建更新前快照）" : it.state === "rolledback" ? "更新失败，已自动回滚到旧版本" : "失败（未生成可回滚快照或回滚已关闭）"}
+                </small>
+                {it.rollbackId && it.state !== "rolledback" && (
+                  <Button kind="quiet" disabled={batchRunning || s.boot.runner?.running} onClick={() => it.rollbackId && void rollBack({ recordId: it.recordId, name: it.name, backupId: it.rollbackId, at: "", oldVersion: null, nowVersion: null })}>
+                    回滚
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
       <div key={view} className="page-swap">
         {view === "updates" && (
           <div className="row">
@@ -739,7 +849,7 @@ export function Library() {
               {t("Check for updates")}
             </Button>
             {waiting.length > 1 && (
-              <Button kind="main" icon={<Download size={16} />} disabled={s.boot.runner?.running} onClick={() => waiting.forEach((m) => s.install({ key: m.record.info.uid, name: m.record.info.name }))}>
+              <Button kind="main" icon={<Download size={16} />} busy={batchRunning} disabled={s.boot.runner?.running || batchRunning} onClick={() => void runUpdateBatch(waiting)}>
                 {t("Update all ({n})", { n: waiting.length })}
               </Button>
             )}
@@ -772,17 +882,35 @@ export function Library() {
           </button>
         )}
         {list.length > 0 && look === "rows" ? (
-          <ul className="mods">
-            {list.map((m) => (
-              <Row key={m.record.id} mod={m} />
-            ))}
-          </ul>
+          <>
+            <ul className="mods">
+              {pageList.map((m) => (
+                <Row key={m.record.id} mod={m} />
+              ))}
+            </ul>
+            {list.length > limit && (
+              <div className="lib-more">
+                <small className="soft">已显示 {pageList.length} / {list.length} 个模组</small>
+                <Button onClick={() => setLimit((n) => n + 24)}>显示更多（再加载 24 个）</Button>
+                <Button kind="quiet" onClick={() => setLimit(list.length)}>全部展开（{list.length} 个）</Button>
+              </div>
+            )}
+          </>
         ) : list.length > 0 ? (
-          <div className="grid">
-            {list.map((m) => (
-              <Tile key={m.record.id} mod={m} update={view === "updates"} onOpen={() => setShown(m.record.id)} />
-            ))}
-          </div>
+          <>
+            <div className="grid">
+              {pageList.map((m) => (
+                <Tile key={m.record.id} mod={m} update={view === "updates"} onOpen={() => setShown(m.record.id)} />
+              ))}
+            </div>
+            {list.length > limit && (
+              <div className="lib-more">
+                <small className="soft">已显示 {pageList.length} / {list.length} 个模组</small>
+                <Button onClick={() => setLimit((n) => n + 24)}>显示更多（再加载 24 个）</Button>
+                <Button kind="quiet" onClick={() => setLimit(list.length)}>全部展开（{list.length} 个）</Button>
+              </div>
+            )}
+          </>
         ) : byHand.length ? null : tabs[view].length && !top ? (
           <Empty title={t("No mods match")} text={t("Try fewer words, another type or another tab.")}>
             <Button

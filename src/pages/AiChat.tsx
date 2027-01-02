@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Brain, ChevronDown, ChevronRight, Gauge, Loader2, Plug, Send, Settings2, Shield, Sparkles, Trash2, Wrench } from "lucide-react";
+import { Bot, Brain, ChevronDown, ChevronRight, Gauge, ListChecks, Loader2, Minimize2, Plug, Send, Settings2, Shield, Sparkles, Trash2, Wrench } from "lucide-react";
 import { api, type AgentSkill, type AiMessage, type AiToolCall, type McpServer, type McpToolDef } from "../api";
 import { Button, Head, useStore } from "../ui";
 import { fields, setValue } from "../ini";
@@ -8,10 +8,33 @@ import { getTranslateEngine } from "../live";
 
 const STORE = "palm.aichat.v2";
 const MAX_ROUNDS = 16;
+const TOOL_AUTO_KEY = "palm.ai.toolAuto.v1";
+const AUTO_COMPACT_KEY = "palm.ai.autocompact.v1";
 
 type Step = { name: string; args: string; result: string };
-type Turn = { user: string; assistant: string; steps: Step[]; error?: string };
+type Turn = { user: string; assistant: string; steps: Step[]; error?: string; plan?: string };
 type Saved = { llm: AiMessage[]; turns: Turn[] };
+type ToolCat = "mod" | "file" | "shell" | "mcp";
+const TOOL_CAT: Record<string, ToolCat> = {
+  install_mod: "mod",
+  set_mod_enabled: "mod",
+  change_key: "mod",
+  apply_preset: "mod",
+  translate_mod: "mod",
+  write_document: "file",
+  run_command: "shell",
+};
+const CAT_LABEL: Record<ToolCat, string> = { mod: "模组改动（安装/启停/改键/配置档/模组翻译）", file: "写入文档/表格文件", shell: "执行 PowerShell 命令", mcp: "调用外部 MCP 工具" };
+const catOf = (name: string): ToolCat | null => TOOL_CAT[name] ?? (name.startsWith("mcp_") ? "mcp" : null);
+const loadToolAuto = (): Record<ToolCat, boolean> => {
+  try {
+    const v = JSON.parse(localStorage.getItem(TOOL_AUTO_KEY) ?? "null");
+    if (v && typeof v === "object") return { mod: !!v.mod, file: !!v.file, shell: !!v.shell, mcp: !!v.mcp };
+  } catch {
+    // ignore
+  }
+  return { mod: false, file: false, shell: false, mcp: false };
+};
 
 const loadSaved = (): Saved => {
   try {
@@ -239,6 +262,12 @@ export function AiChat() {
   const [mcpNotes, setMcpNotes] = useState<string[]>([]);
   const [agentBusy, setAgentBusy] = useState("");
   const [approval, setApproval] = useState<{ name: string; args: string; resolve: (ok: boolean) => void } | null>(null);
+  const [planAsk, setPlanAsk] = useState<{ plan: string; text: string; resolve: (v: "yes" | "skip" | "no") => void } | null>(null);
+  const [toolAuto, setToolAuto] = useState<Record<ToolCat, boolean>>(loadToolAuto);
+  const [autoCompact, setAutoCompactState] = useState(() => localStorage.getItem(AUTO_COMPACT_KEY) !== "0");
+  const [compacting, setCompacting] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const [compactNote, setCompactNote] = useState("");
   const [showUsage, setShowUsage] = useState(false);
   const [usage, setUsage] = useState<{ prompt?: number; completion?: number; total?: number }>({});
   const endRef = useRef<HTMLDivElement>(null);
@@ -303,6 +332,66 @@ export function AiChat() {
     const toolTokens = estimateTokens(JSON.stringify(dynamicTools));
     const used = systemTokens + messageTokens + toolTokens;
     return { window: win, systemTokens, messageTokens, toolTokens, used, remaining: Math.max(0, win - used), percent: Math.min(100, Math.round((used / win) * 100)), lastApi: usage };
+  };
+
+  /** Tool-level permission: read-only tools never ask; categories checked in "auto allow" skip prompts in ask mode. */
+  const needsAsk = (name: string) => {
+    const perm = s.boot.settings.aiPermission ?? "ask";
+    const cat = catOf(name);
+    if (!cat || perm === "all") return false;
+    if (perm === "ask") return !toolAuto[cat];
+    return cat === "mcp"; // workspace mode: only external MCP still asks
+  };
+  const estimatedTokensOf = (msgs: AiMessage[]) =>
+    estimateTokens(SYSTEM) + estimateTokens(JSON.stringify(dynamicTools)) + msgs.reduce((n, m) => n + estimateTokens((m.content ?? "") + (m.tool_calls ? JSON.stringify(m.tool_calls) : "")) + 6, 0);
+
+  /** Summarize older messages with one no-tools API call and keep the recent complete turns. */
+  const compactMessages = async (all: AiMessage[]): Promise<AiMessage[]> => {
+    if (all.length < 4) return all;
+    // Keep the most recent 6 messages, moving the split forward to a user message so no tool result is orphaned.
+    let cut = Math.max(1, all.length - 6);
+    while (cut < all.length && all[cut].role !== "user") cut++;
+    if (cut <= 0 || cut >= all.length) return all;
+    const older = all.slice(0, cut);
+    const recent = all.slice(cut);
+    const digest = older
+      .map((m) => `${m.role}: ${clip(m.content ?? "", 1200)}${m.tool_calls?.length ? ` [调用工具: ${m.tool_calls.map((c) => c.function?.name ?? "?").join(",")}]` : ""}`)
+      .join("\n");
+    try {
+      const res = await api.aiChat(
+        [
+          { role: "system", content: "你负责压缩 AI 助手的历史上下文。请把早前对话压缩成简洁中文要点，保留用户目标、已确认事实、已执行操作与结果、文件路径、重要参数和未完成事项；不要编造，不要调用工具，只输出摘要正文（不超过 400 字）。" },
+          { role: "user", content: clip(digest, 12000) },
+        ],
+        [],
+      );
+      const summary = res?.choices?.[0]?.message?.content?.trim();
+      if (!summary) return all;
+      return [{ role: "user", content: `【早前对话自动摘要】\n${summary}` }, ...recent];
+    } catch {
+      return all;
+    }
+  };
+  const compactNow = async (): Promise<{ before: number; after: number } | null> => {
+    if (compacting || llm.length < 4) {
+      s.toast("当前对话还不够长，无需压缩", true);
+      return null;
+    }
+    setCompacting(true);
+    try {
+      const packed = await compactMessages(llm);
+      if (packed === llm || packed.length >= llm.length) {
+        s.toast("上下文还不够长或摘要失败，暂时无需压缩", true);
+        return null;
+      }
+      const before = llm.length;
+      setLlm(packed);
+      setCompactNote(`上下文已压缩：${before} 条消息 → ${packed.length} 条（保留最近对话与要点摘要）`);
+      s.toast(`上下文已自动压缩：${before} → ${packed.length} 条消息`);
+      return { before, after: packed.length };
+    } finally {
+      setCompacting(false);
+    }
   };
 
   useEffect(() => {
@@ -432,7 +521,7 @@ export function AiChat() {
     if (name.startsWith("mcp_")) {
       const hit = mcpList.find((x) => x.fnName === name);
       if (!hit) return { error: "这个 MCP 工具当前不可用（外部 MCP 服务器可能未连接，或配置已变化）。" };
-      if (perm !== "all") {
+      if (needsAsk(name)) {
         const ok = await askApproval(name, args);
         if (!ok) return { error: "用户拒绝执行这个外部 MCP 工具调用。" };
       }
@@ -466,7 +555,7 @@ export function AiChat() {
       case "write_document": {
         const path = String(args.path ?? "").trim();
         if (!path) return { error: "缺少保存路径。" };
-        if (perm === "ask") {
+        if (needsAsk(name)) {
           const ok = await askApproval(name, args);
           if (!ok) return { error: "用户拒绝写入文件。" };
         }
@@ -501,7 +590,7 @@ export function AiChat() {
         const command = String(args.command ?? "").trim();
         if (!command) return { error: "缺少要执行的命令。" };
         if (perm === "workspace") return { error: "当前权限档位是「只许管理区内」，不能执行外部命令。请用户在 AI 配置里改为「按需确认」或「全部允许」。" };
-        if (perm === "ask") {
+        if (needsAsk(name)) {
           const ok = await askApproval(name, args);
           if (!ok) return { error: "用户拒绝执行该命令。" };
         }
@@ -731,17 +820,59 @@ export function AiChat() {
     }
   };
 
+  /** Complex tasks get a short numbered plan shown to the user before any tool runs. */
+  const planWorthy = (text: string) => {
+    const t = text.trim();
+    if (t.length < 8) return false;
+    if (/^(查看|列出|告诉我|什么是|怎么|为什么|有哪些|你好|嗨|hi|hello)\b/i.test(t)) return false;
+    return /(安装|卸载|更新|翻译|制作|生成|导出|导入|修复|排查|检查|配置|整理|创建|写一份|批量|全部|帮我|把.+改|设置)/.test(t);
+  };
+  const makePlan = async (text: string): Promise<string> => {
+    try {
+      const perm = s.boot.settings.aiPermission ?? permission;
+      const res = await api.aiChat(
+        [
+          {
+            role: "system",
+            content: `你是任务规划器。请根据用户需求给出简洁的中文编号执行计划（最多 6 步），每一步说明要做什么、准备调用哪个工具与关键参数；如果只需查询信息也如实写明。不要执行任务、不要调用工具、不要输出计划以外的话。当前权限档位：${perm === "all" ? "全部允许" : perm === "workspace" ? "只许管理区内" : "按需确认"}。`,
+          },
+          { role: "user", content: text },
+        ],
+        [],
+      );
+      return (res?.choices?.[0]?.message?.content ?? "").trim();
+    } catch {
+      return "";
+    }
+  };
+
   const send = async (preset?: string) => {
     const text = (preset ?? input).trim();
-    if (!text || running) return;
+    if (!text || running || planning || planAsk) return;
     if (!(s.boot.settings.aiApiKey ?? "").trim()) {
       setShowCfg(true);
       s.toast("请先在「AI 配置」里填写 API Key", true);
       return;
     }
     setInput("");
+    setCompactNote("");
+    let planText = "";
+    if (planWorthy(text)) {
+      setPlanning(true);
+      const plan = await makePlan(text);
+      setPlanning(false);
+      if (plan) {
+        const choice = await new Promise<"yes" | "skip" | "no">((resolve) => setPlanAsk({ plan, text, resolve }));
+        setPlanAsk(null);
+        if (choice === "no") {
+          setInput(text);
+          return;
+        }
+        if (choice === "yes") planText = plan;
+      }
+    }
     const idx = turns.length;
-    setTurns((t) => [...t, { user: text, assistant: "", steps: [] }]);
+    setTurns((t) => [...t, { user: text, assistant: "", steps: [], ...(planText ? { plan: planText } : {}) }]);
     setOpenSteps((o) => ({ ...o, [idx]: true }));
     setRunning(true);
     let next: AiMessage[] = [...llm, { role: "user", content: text }];
@@ -760,6 +891,21 @@ export function AiChat() {
     const toolsNow = dynamicTools;
     try {
       for (let round = 0; round < MAX_ROUNDS; round++) {
+        // Near the context limit, summarize older turns first so long multi-step tasks can continue.
+        if (autoCompact) {
+          const win = Math.max(4000, Number(s.boot.settings.aiContextWindow || contextWindow) || 64000);
+          if (estimatedTokensOf(next) > win * 0.78) {
+            setCompacting(true);
+            const before = next.length;
+            const packed = await compactMessages(next);
+            setCompacting(false);
+            if (packed !== next && packed.length < next.length) {
+              next = packed;
+              setLlm(next);
+              setCompactNote(`上下文接近上限，已自动压缩：${before} 条消息 → ${next.length} 条（保留最近对话与要点摘要）`);
+            }
+          }
+        }
         const res = await api.aiChat([{ role: "system", content: SYSTEM + permNote }, ...next], toolsNow);
         if (res?.usage) setUsage({ prompt: res.usage.prompt_tokens, completion: res.usage.completion_tokens, total: res.usage.total_tokens });
         const msg = res?.choices?.[0]?.message;
@@ -788,10 +934,9 @@ export function AiChat() {
           if (parseError) result = { error: parseError };
           else {
             try {
-              const savedPerm = s.boot.settings.aiPermission ?? "ask";
-              const modChange = ["install_mod", "set_mod_enabled", "change_key", "apply_preset", "translate_mod"].includes(name);
               let denied = false;
-              if (savedPerm === "ask" && modChange) {
+              // Read-only tools never ask; in "ask" mode only categories not set to auto-allow ask once per call.
+              if (needsAsk(name)) {
                 const ok = await askApproval(name, args);
                 if (!ok) {
                   denied = true;
@@ -896,6 +1041,51 @@ export function AiChat() {
               上下文窗口（tokens）
               <input type="number" min={4000} max={1000000} step={1000} value={contextWindow} onChange={(e) => setContextWindow(Number(e.target.value) || 64000)} />
             </label>
+            <label className="field ai-switch-line">
+              <span>上下文自动摘要压缩</span>
+              <span className="ai-inline-check">
+                <input
+                  type="checkbox"
+                  checked={autoCompact}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setAutoCompactState(on);
+                    try {
+                      localStorage.setItem(AUTO_COMPACT_KEY, on ? "1" : "0");
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                />{" "}
+                用量超过 78% 时自动摘要早前对话
+              </span>
+            </label>
+          </div>
+          <div className="ai-tool-perms">
+            <b>
+              <Shield size={14} /> 按工具细分的权限（仅在「按需确认」档位生效）
+            </b>
+            <p className="soft">只读查询类工具（搜索、查看详情、读取文件、翻译短文本、查询状态等）始终直接执行、不弹确认。下面勾选的类别也不再逐次弹窗；未勾选的类别每次调用前会确认。切到「全部允许」则全部不询问。</p>
+            <div className="ai-perm-grid">
+              {(Object.keys(CAT_LABEL) as ToolCat[]).map((c) => (
+                <label key={c} className="ai-perm-item">
+                  <input
+                    type="checkbox"
+                    checked={toolAuto[c]}
+                    onChange={(e) => {
+                      const next = { ...toolAuto, [c]: e.target.checked };
+                      setToolAuto(next);
+                      try {
+                        localStorage.setItem(TOOL_AUTO_KEY, JSON.stringify(next));
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                  />
+                  <span>{CAT_LABEL[c]}</span>
+                </label>
+              ))}
+            </div>
           </div>
           <div className="ai-agent-cfg">
             <label className="field">
@@ -958,6 +1148,14 @@ export function AiChat() {
           {turns.map((t, i) => (
             <div className="ai-turn" key={i}>
               <div className="ai-user">{t.user}</div>
+              {t.plan && (
+                <details className="ai-plan" open>
+                  <summary>
+                    <ListChecks size={14} /> 执行计划
+                  </summary>
+                  <pre>{t.plan}</pre>
+                </details>
+              )}
               {!!t.steps.length && (
                 <div className="ai-steps">
                   <button type="button" className="ai-steps-head" onClick={() => setOpenSteps((o) => ({ ...o, [i]: !o[i] }))}>
@@ -992,6 +1190,17 @@ export function AiChat() {
           ))}
           <div ref={endRef} />
         </div>
+        {compactNote && (
+          <div className="ai-compact-note" role="status">
+            <Minimize2 size={14} /> {compactNote}
+            {compacting && <Loader2 size={13} className="spin" />}
+          </div>
+        )}
+        {planning && (
+          <div className="ai-compact-note">
+            <ListChecks size={14} /> 正在生成执行计划，稍后将展示给你确认…
+          </div>
+        )}
         <div className="ai-input">
           <textarea
             value={input}
@@ -1005,7 +1214,7 @@ export function AiChat() {
               }
             }}
           />
-          <Button kind="main" icon={<Send size={15} />} busy={running} disabled={!input.trim()} onClick={() => void send()}>
+          <Button kind="main" icon={<Send size={15} />} busy={running || planning} disabled={!input.trim() || planning || !!planAsk} onClick={() => void send()}>
             发送
           </Button>
         </div>
@@ -1030,6 +1239,25 @@ export function AiChat() {
         </div>
       )}
 
+      {planAsk && (
+        <div className="ai-approve-back" role="dialog" aria-modal="true">
+          <div className="ai-approve ai-plan-ask">
+            <h3><ListChecks size={16} /> 执行计划确认</h3>
+            <p className="soft">AI 已为这次任务生成执行计划；确认后才会开始执行（期间涉及改动的工具仍按权限档位逐项确认）。</p>
+            <pre>{planAsk.plan}</pre>
+            <div className="row">
+              <Button kind="main" onClick={() => planAsk.resolve("yes")}>
+                确认并执行
+              </Button>
+              <Button onClick={() => planAsk.resolve("skip")}>跳过计划，直接执行</Button>
+              <Button kind="quiet" onClick={() => planAsk.resolve("no")}>
+                取消
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showUsage && (
         <div className="ai-approve-back" role="dialog" aria-modal="true" onClick={() => setShowUsage(false)}>
           <div className="ai-approve" onClick={(e) => e.stopPropagation()}>
@@ -1045,8 +1273,17 @@ export function AiChat() {
                 {!!usage.total && <tr><td>上次 API 实际 total_tokens</td><td>{usage.total} tokens</td></tr>}
               </tbody>
             </table>
-            <p className="soft">估算按英文 4 字符 ≈ 1 token、中文 1 字 ≈ 1.1 token 计算；实际用量以服务商返回为准。工具：{skills.length} 个 Skill · {mcpList.length} 个外部 MCP 工具。</p>
+            <p className="soft">估算按英文 4 字符 ≈ 1 token、中文 1 字 ≈ 1.1 token 计算；实际用量以服务商返回为准。工具：{skills.length} 个 Skill · {mcpList.length} 个外部 MCP 工具。自动摘要压缩：{autoCompact ? "已开启（用量达到 78% 自动压缩）" : "已关闭"}。</p>
             <div className="row">
+              <Button
+                icon={<Minimize2 size={15} />}
+                busy={compacting}
+                disabled={!!planAsk || running}
+                onClick={() => void compactNow()}
+                title="把早前对话压缩成摘要，保留最近 6 条消息与未完成事项"
+              >
+                立即压缩上下文
+              </Button>
               <Button onClick={() => setShowUsage(false)}>关闭</Button>
             </div>
           </div>

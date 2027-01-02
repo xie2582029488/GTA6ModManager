@@ -6,6 +6,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -57,6 +58,36 @@ pub struct Report {
     pub files: Vec<FileReport>,
     pub mode: Option<String>,
     pub backup_at: Option<String>,
+    /// A previous manager translation exists but the mod was updated and some files changed: translate again incrementally.
+    pub stale: bool,
+    /// How many source strings are remembered for this mod (incremental translation memory).
+    pub memory_entries: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewItem {
+    pub file: String,
+    pub path: String,
+    pub kind: String,
+    pub source: String,
+    pub translation: String,
+    /// True when taken from this mod's translation memory instead of newly asked this time.
+    pub cached: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub record_id: String,
+    pub uid: String,
+    pub name: String,
+    pub mode: String,
+    pub engine: String,
+    pub items: Vec<PreviewItem>,
+    pub strings: usize,
+    pub cached: usize,
+    pub ai_configured: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -70,6 +101,8 @@ pub struct RunResult {
     pub files: Vec<String>,
     pub strings: usize,
     pub translated: usize,
+    pub reused: usize,
+    pub newly_translated: usize,
     pub backup_dir: String,
     pub message: String,
 }
@@ -78,6 +111,9 @@ pub struct RunResult {
 struct SavedState {
     #[serde(default)]
     mods: BTreeMap<String, SavedMod>,
+    /// Mod uid -> source text -> translation. Kept across updates and restores for incremental translation.
+    #[serde(default)]
+    memory: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -227,13 +263,13 @@ fn skip_key(key: &str) -> bool {
 /// key name, format template or hash.
 fn is_translatable(text: &str) -> bool {
     let t = text.trim();
-    if t.chars().count() < 2 || t.chars().count() > 240 {
+    if t.chars().count() < 2 || t.chars().count() > 400 {
         return false;
     }
     if has_cjk(t) {
         return false;
     }
-    if t.contains('\n') || t.contains('\r') || t.contains('\t') || t.contains('\\') {
+    if t.contains('\r') || t.contains('\t') || t.contains('\\') {
         return false;
     }
     let letters = t.chars().filter(|c| c.is_ascii_alphabetic()).count();
@@ -401,24 +437,90 @@ fn lua_spans(src: &str) -> Vec<StrSpan> {
     out
 }
 
+/// The text a Lua string literal shows: long strings keep their content (backslashes are literal there),
+/// quoted strings decode common Lua escapes (\" \' \\ \n \t \r \z) so they can be translated as text.
+fn lua_text(sp: &StrSpan) -> String {
+    match sp.kind {
+        StrKind::Long(_) => sp.inner.clone(),
+        StrKind::Quote(_) => {
+            let mut out = String::with_capacity(sp.inner.len());
+            let mut it = sp.inner.chars();
+            while let Some(c) = it.next() {
+                if c != '\\' {
+                    out.push(c);
+                    continue;
+                }
+                match it.next() {
+                    Some('n') => out.push('\n'),
+                    Some('r') => {}
+                    Some('t') => out.push(' '),
+                    Some('\\') => out.push('\\'),
+                    Some('"') => out.push('"'),
+                    Some('\'') => out.push('\''),
+                    Some('z') => {
+                        while matches!(it.clone().next(), Some(x) if x.is_whitespace()) {
+                            it.next();
+                        }
+                    }
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                    None => out.push('\\'),
+                }
+            }
+            out
+        }
+    }
+}
+
 fn collect_lua(src: &str) -> Vec<String> {
-    lua_spans(src).into_iter().filter(|s| !s.inner.contains('\\')).map(|s| s.inner).filter(|s| is_translatable(s)).collect()
+    lua_spans(src)
+        .into_iter()
+        .filter_map(|s| {
+            let t = lua_text(&s);
+            if is_translatable(&t) {
+                Some(t.trim().to_string())
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 fn rewrite_lua(src: &str, map: &HashMap<String, String>) -> String {
     let spans = lua_spans(src);
     let mut out = src.to_string();
     for sp in spans.into_iter().rev() {
-        if sp.inner.contains('\\') {
-            continue;
-        }
-        let Some(to) = translate_inner(&sp.inner, map) else { continue };
-        let safe = to.replace('\n', " ");
+        let key = lua_text(&sp);
+        let Some(to) = translate_inner(&key, map) else { continue };
+        let safe = to.replace('\r', "");
         let rep = match sp.kind {
-            StrKind::Quote(q) => format!("{}{}{}", q as char, safe.replace('\\', "\\\\").replace(q as char, &format!("\\{}", q as char)), q as char),
+            StrKind::Quote(q) => {
+                let mut body = String::with_capacity(safe.len() + 8);
+                for c in safe.chars() {
+                    match c {
+                        '\\' => body.push_str("\\\\"),
+                        '\n' => body.push_str("\\n"),
+                        '\t' => body.push(' '),
+                        c if c == q as char => {
+                            body.push('\\');
+                            body.push(c);
+                        }
+                        c => body.push(c),
+                    }
+                }
+                format!("{}{}{}", q as char, body, q as char)
+            }
             StrKind::Long(level) => {
                 let eq = "=".repeat(level);
-                format!("[{eq}[{safe}]{eq}]")
+                let close = format!("]{eq}]");
+                if safe.contains(&close) {
+                    // The translation would close the long string early: leave it as the original text.
+                    format!("[{eq}[{}]{eq}]", sp.inner)
+                } else {
+                    format!("[{eq}[{safe}]{eq}]")
+                }
             }
         };
         out.replace_range(sp.start..sp.end, &rep);
@@ -812,6 +914,15 @@ struct CandidateFile {
     texts: Vec<String>,
 }
 
+/// File scan cache: record id + path -> (mtime secs, length, candidate strings). Invalidated whenever
+/// the file's size or modification time changes, so repeated previews/scans of unchanged files are fast.
+static SCAN_CACHE: LazyLock<Mutex<HashMap<String, (u64, u64, Vec<String>)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn scan_stamp(meta: &fs::Metadata) -> (u64, u64) {
+    let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    (mtime, meta.len())
+}
+
 fn scan_record_files(rec: &Record, limit: usize) -> Vec<CandidateFile> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -828,13 +939,27 @@ fn scan_record_files(rec: &Record, limit: usize) -> Vec<CandidateFile> {
         if meta.len() > MOST_BYTES || meta.len() == 0 {
             continue;
         }
-        let Ok(bytes) = fs::read(path) else { continue };
-        let Ok(text) = String::from_utf8(bytes) else { continue };
-        let texts: Vec<String> = file_candidates(kind, text.as_str()).into_iter().filter(|t| is_translatable(t)).collect();
-        if texts.is_empty() {
+        let stamp = scan_stamp(&meta);
+        let cache_key = format!("{}\u{1}{}", rec.id, path.to_string_lossy());
+        let cached = SCAN_CACHE.lock().ok().and_then(|c| c.get(&cache_key).cloned()).filter(|(mt, len, _)| (*mt, *len) == stamp);
+        let all_texts = if let Some((_, _, texts)) = cached {
+            texts
+        } else {
+            let Ok(bytes) = fs::read(path) else { continue };
+            let Ok(text) = String::from_utf8(bytes) else { continue };
+            let texts: Vec<String> = file_candidates(kind, text.as_str()).into_iter().filter(|t| is_translatable(t)).collect();
+            if let Ok(mut cache) = SCAN_CACHE.lock() {
+                if cache.len() > 4000 {
+                    cache.clear();
+                }
+                cache.insert(cache_key, (stamp.0, stamp.1, texts.clone()));
+            }
+            texts
+        };
+        if all_texts.is_empty() {
             continue;
         }
-        let texts = texts.into_iter().take(limit).collect();
+        let texts: Vec<String> = all_texts.into_iter().take(limit).collect();
         out.push(CandidateFile { path: path.clone(), kind, texts });
     }
     out
@@ -853,7 +978,8 @@ fn resolve(s: &App, key: &str) -> Result<Record> {
 fn report_for(s: &App, rec: &Record, state: &SavedState) -> Report {
     let lang = target_language(s);
     let ai_on = ai_configured(s);
-    let base = |needs: bool, has: bool, by_mgr: bool, explicit: bool, translatable: usize, files: Vec<FileReport>, mode: Option<String>, backup_at: Option<String>| Report {
+    let memory_entries = state.memory.get(&rec.info.uid).map(|m| m.len()).unwrap_or(0);
+    let base = |needs: bool, has: bool, by_mgr: bool, explicit: bool, translatable: usize, files: Vec<FileReport>, mode: Option<String>, backup_at: Option<String>, stale: bool| Report {
         record_id: rec.id.clone(),
         uid: rec.info.uid.clone(),
         name: rec.info.name.clone(),
@@ -867,12 +993,16 @@ fn report_for(s: &App, rec: &Record, state: &SavedState) -> Report {
         files,
         mode,
         backup_at,
+        stale,
+        memory_entries,
     };
     if lang != "zh" {
-        return base(false, true, false, false, 0, Vec::new(), None, None);
+        return base(false, true, false, false, 0, Vec::new(), None, None, false);
     }
-    if let Some(saved) = state.mods.get(&rec.id) {
-        if saved_is_active(saved) {
+    let saved_here = state.mods.get(&rec.id);
+    let saved_stale = saved_here.is_some_and(|m| !saved_is_active(m));
+    if let Some(saved) = saved_here {
+        if !saved_stale {
             let files: Vec<FileReport> = saved
                 .files
                 .iter()
@@ -888,11 +1018,11 @@ fn report_for(s: &App, rec: &Record, state: &SavedState) -> Report {
                     }
                 })
                 .collect();
-            return base(false, true, true, false, 0, files, Some(saved.mode.clone()), Some(saved.at.clone()));
+            return base(false, true, true, false, 0, files, Some(saved.mode.clone()), Some(saved.at.clone()), false);
         }
     }
     if has_explicit_chinese_locale(rec) {
-        return base(false, true, false, true, 0, Vec::new(), None, None);
+        return base(false, true, false, true, 0, Vec::new(), None, None, false);
     }
     let scanned = scan_record_files(rec, MOST_TEXTS);
     let mut unique: HashSet<String> = HashSet::new();
@@ -925,8 +1055,10 @@ fn report_for(s: &App, rec: &Record, state: &SavedState) -> Report {
     }
     let translatable = unique.len();
     let has = translatable == 0 && !chinese.is_empty() || (translatable > 0 && chinese.len() * 2 >= (translatable + chinese.len()));
-    let needs = translatable > 0 && !has;
-    base(needs, has, false, false, translatable, files, None, None)
+    // After a mod update, files that were translated before can reappear in English. Keep it "needs
+    // translation" and flag it as stale so the UI offers an incremental re-translation from memory.
+    let needs = translatable > 0 && (!has || saved_stale);
+    base(needs, has && !saved_stale, false, false, translatable, files, None, None, saved_stale)
 }
 
 #[tauri::command(async)]
@@ -944,11 +1076,94 @@ pub fn mod_translate_scan(s: Tauri<'_, App>, id: String) -> Res<Report> {
 }
 
 #[tauri::command]
-pub async fn mod_translate_run(s: Tauri<'_, App>, id: String, mode: Option<String>, engine: Option<String>) -> Res<RunResult> {
-    run_inner(&s, id, mode, engine).await.map_err(err_text)
+pub async fn mod_translate_run(s: Tauri<'_, App>, id: String, mode: Option<String>, engine: Option<String>, overrides: Option<HashMap<String, String>>) -> Res<RunResult> {
+    run_inner(&s, id, mode, engine, overrides).await.map_err(err_text)
 }
 
-async fn run_inner(s: &App, id: String, mode: Option<String>, engine: Option<String>) -> Result<RunResult> {
+/// Unique translatable strings of a mod in file order, with the first file each string appears in.
+fn unique_candidates(rec: &Record) -> Vec<(String, String, PathBuf, Kind)> {
+    let scanned = scan_record_files(rec, MOST_TEXTS);
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for cf in &scanned {
+        for t in &cf.texts {
+            if !has_cjk(t) && seen.insert(t.clone()) {
+                out.push((t.clone(), cf.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), cf.path.clone(), cf.kind));
+                if out.len() >= MOST_TEXTS {
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Preview every translatable string with its translation, reusing this mod's translation memory and
+/// only asking the engine/AI for strings not remembered yet. Nothing is written to mod files here.
+#[tauri::command]
+pub async fn mod_translate_preview(s: Tauri<'_, App>, id: String, mode: Option<String>, engine: Option<String>) -> Res<Preview> {
+    preview_inner(&s, id, mode, engine).await.map_err(err_text)
+}
+
+async fn preview_inner(s: &App, id: String, mode: Option<String>, engine: Option<String>) -> Result<Preview> {
+    let rec = resolve(s, &id)?;
+    ensure!(target_language(s) == "zh", "当前界面语言不是中文，不需要翻译模组");
+    let mode = mode.unwrap_or_else(|| "machine".into());
+    ensure!(mode == "machine" || mode == "ai", "未知的翻译模式");
+    if mode == "ai" {
+        ensure!(ai_configured(s), "尚未配置 AI API Key，无法使用 AI 辅助翻译。请先在 AI 配置中填写 API Key，或选择普通翻译。");
+    }
+    if has_explicit_chinese_locale(&rec) {
+        bail!("「{}」已自带中文语言文件，无需翻译", rec.info.name);
+    }
+    let cands = unique_candidates(&rec);
+    ensure!(!cands.is_empty(), "「{}」没有找到可翻译的游戏内文字（可能是纯二进制模组）", rec.info.name);
+    let mut state = load_state(s);
+    let mut memory = state.memory.get(&rec.info.uid).cloned().unwrap_or_default();
+    let missing: Vec<String> = cands.iter().map(|(t, _, _, _)| t.clone()).filter(|t| !memory.contains_key(t)).collect();
+    if !missing.is_empty() {
+        let fresh = translate_texts(s, &missing, &mode, engine.as_deref()).await?;
+        for (k, v) in fresh {
+            memory.insert(k, v);
+        }
+        // Keep what was learned even if the user closes the preview without applying it.
+        if !memory.is_empty() {
+            state.memory.insert(rec.info.uid.clone(), memory.clone());
+            save_state(s, &state)?;
+        }
+    }
+    let mut cached = 0usize;
+    let items: Vec<PreviewItem> = cands
+        .iter()
+        .map(|(source, file, path, kind)| {
+            let was_cached = !missing.iter().any(|m| m == source);
+            if was_cached && memory.get(source).is_some() {
+                cached += 1;
+            }
+            PreviewItem {
+                file: file.clone(),
+                path: path.to_string_lossy().to_string(),
+                kind: kind.id().to_string(),
+                source: source.clone(),
+                translation: memory.get(source).cloned().unwrap_or_default(),
+                cached: was_cached,
+            }
+        })
+        .collect();
+    Ok(Preview {
+        record_id: rec.id.clone(),
+        uid: rec.info.uid.clone(),
+        name: rec.info.name.clone(),
+        mode: mode.clone(),
+        engine: if mode == "ai" { "ai".into() } else { engine.unwrap_or_else(|| "auto".into()) },
+        strings: items.len(),
+        cached,
+        ai_configured: ai_configured(s),
+        items,
+    })
+}
+
+async fn run_inner(s: &App, id: String, mode: Option<String>, engine: Option<String>, overrides: Option<HashMap<String, String>>) -> Result<RunResult> {
     let rec = resolve(s, &id)?;
     let lang = target_language(s);
     ensure!(lang == "zh", "当前界面语言不是中文，不需要翻译模组");
@@ -961,25 +1176,36 @@ async fn run_inner(s: &App, id: String, mode: Option<String>, engine: Option<Str
         bail!("「{}」已自带中文语言文件，无需翻译", rec.info.name);
     }
     let scanned = scan_record_files(&rec, MOST_TEXTS);
-    let mut unique: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for cf in &scanned {
-        for t in &cf.texts {
-            if !has_cjk(t) && seen.insert(t.clone()) {
-                unique.push(t.clone());
+    let cands = unique_candidates(&rec);
+    let unique: Vec<String> = cands.iter().map(|(t, _, _, _)| t.clone()).collect();
+    ensure!(!unique.is_empty(), "「{}」没有找到可翻译的游戏内文字（可能是纯二进制模组）", rec.info.name);
+
+    let mut state = load_state(s);
+    let mut memory = state.memory.get(&rec.info.uid).cloned().unwrap_or_default();
+    // User-edited translations from the preview take priority; invalid edits with changed placeholders are ignored.
+    if let Some(edits) = &overrides {
+        for (src, dst) in edits {
+            let dst = dst.trim();
+            if !dst.is_empty() && dst != src && placeholders_ok(src, dst) {
+                memory.insert(src.clone(), dst.to_string());
             }
         }
     }
-    ensure!(!unique.is_empty(), "「{}」没有找到可翻译的游戏内文字（可能是纯二进制模组）", rec.info.name);
-    if unique.len() > MOST_TEXTS {
-        unique.truncate(MOST_TEXTS);
+    let missing: Vec<String> = unique.iter().filter(|t| !memory.contains_key(*t)).cloned().collect();
+    if !missing.is_empty() {
+        let fresh = translate_texts(s, &missing, &mode, engine.as_deref()).await?;
+        for (k, v) in fresh {
+            memory.insert(k, v);
+        }
     }
-    let map = translate_texts(s, &unique, &mode, engine.as_deref()).await?;
+    let map: HashMap<String, String> = unique.iter().filter_map(|k| memory.get(k).map(|v| (k.clone(), v.clone()))).collect();
     ensure!(!map.is_empty(), "翻译引擎没有返回可用译文，请稍后重试或在设置中切换翻译引擎");
+    state.memory.insert(rec.info.uid.clone(), memory);
+    let reused = unique.len().saturating_sub(missing.len());
+    let newly_translated = map.len().saturating_sub(reused);
 
     let dir = backup_dir(s, &rec.id);
     fs::create_dir_all(&dir).with_context(|| format!("无法创建备份目录 {}", dir.display()))?;
-    let mut state = load_state(s);
     let stale = state.mods.get(&rec.id).map(|m| !saved_is_active(m)).unwrap_or(true);
     let old_saved = state.mods.get(&rec.id).cloned();
     let mut saved_files: Vec<SavedFile> = Vec::new();
@@ -1042,8 +1268,10 @@ async fn run_inner(s: &App, id: String, mode: Option<String>, engine: Option<Str
         files: changed_names,
         strings: unique.len(),
         translated: map.len(),
+        reused,
+        newly_translated,
         backup_dir: dir.to_string_lossy().to_string(),
-        message: format!("已翻译 {} 条文本并写入 {} 个文件，原文件已备份，可随时还原", map.len(), file_count),
+        message: format!("已翻译 {} 条文本（其中沿用翻译记忆 {} 条、新译 {} 条）并写入 {} 个文件，原文件已备份，可随时还原", map.len(), reused, newly_translated, file_count),
     })
 }
 
@@ -1077,6 +1305,8 @@ fn restore_inner(s: &App, id: String) -> Result<RunResult> {
         files: restored.clone(),
         strings: 0,
         translated: 0,
+        reused: 0,
+        newly_translated: 0,
         backup_dir: backup_dir(s, &rec.id).to_string_lossy().to_string(),
         message: format!("已还原 {} 个文件为翻译前的原文", restored.len()),
     })
@@ -1164,5 +1394,23 @@ local fmt = string.format("%s failed: %s", "menu", "Professional")
         let tout = rewrite_text(txt, &im);
         assert!(tout.contains("你好世界"));
         assert!(tout.contains("```\nHello World\n```"), "fenced code stays");
+    }
+
+    #[test]
+    fn lua_escapes_and_long_strings_are_translated() {
+        let src = "local a = \"Hello \\\"friend\\\"\\nSecond line\"\nlocal b = [[\nLong text\nsecond line\n]]\nlocal c = 'It\\'s fine'";
+        let found = collect_lua(src);
+        let expected = "Hello \"friend\"\nSecond line";
+        assert!(found.contains(&expected.to_string()), "escaped quoted string decoded: {found:?}");
+        assert!(found.contains(&"It's fine".to_string()), "{found:?}");
+        assert!(found.iter().any(|x| x.contains("Long text") && x.contains("second line")), "long string kept: {found:?}");
+        let mut map = HashMap::new();
+        map.insert(expected.to_string(), "你好 \"朋友\"\n第二行".to_string());
+        map.insert("It's fine".to_string(), "没问题".to_string());
+        map.insert("Long text\nsecond line".to_string(), "长文本\n第二行".to_string());
+        let out = rewrite_lua(src, &map);
+        assert!(out.contains("\"你好 \\\"朋友\\\"\\n第二行\""), "escapes re-encoded: {out}");
+        assert!(out.contains("'没问题'"), "{out}");
+        assert!(out.contains("[[\n长文本\n第二行\n]]"), "long string rewritten: {out}");
     }
 }

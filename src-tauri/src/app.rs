@@ -2962,6 +2962,54 @@ fn key_override(s: Tauri<App>, uid: String, action: String, key: Option<String>,
     crate::fsx::write_json(&s.key_overrides_file(), &all).map_err(text)
 }
 
+/// Shareable key scheme code prefix; the payload is hex-encoded JSON of the manager-side key overrides
+/// (runner shortcuts, manager overrides and switch overrides). Mod files are never changed by importing.
+const KEY_SCHEME_PREFIX: &str = "G6K1:";
+
+fn encode_key_scheme(overrides: &BTreeMap<String, String>) -> String {
+    let json = serde_json::to_vec(overrides).unwrap_or_default();
+    format!("{KEY_SCHEME_PREFIX}{}", hex::encode(json))
+}
+
+fn decode_key_scheme(code: &str) -> Result<BTreeMap<String, String>> {
+    let trimmed = code.trim();
+    let payload = trimmed.strip_prefix(KEY_SCHEME_PREFIX).ok_or_else(|| anyhow::anyhow!("分享码格式不正确：缺少 G6K1: 前缀"))?;
+    let bytes = hex::decode(payload.trim()).map_err(|_| anyhow::anyhow!("分享码内容不是有效的十六进制数据"))?;
+    let map: BTreeMap<String, String> = serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("分享码内容不是有效的按键方案"))?;
+    if map.len() > 2000 {
+        bail!("分享码条目过多，已拒绝导入");
+    }
+    for (k, v) in &map {
+        if k.is_empty() || k.len() > 512 || v.len() > 64 {
+            bail!("分享码里有无效的按键条目");
+        }
+    }
+    Ok(map)
+}
+
+/// Export the manager-side key scheme (runner / manager overrides) as a shareable code.
+#[tauri::command(async)]
+fn keys_scheme_export(s: Tauri<App>) -> Res<String> {
+    let all = s.key_overrides();
+    if all.is_empty() {
+        return Err("当前没有可导出的管理器按键覆盖（启动器按键或管理器覆盖）".to_string());
+    }
+    Ok(encode_key_scheme(&all))
+}
+
+/// Merge a shared key scheme code into this manager's key overrides. Returns how many entries were imported.
+#[tauri::command(async)]
+fn keys_scheme_import(s: Tauri<App>, code: String) -> Res<usize> {
+    let incoming = decode_key_scheme(&code).map_err(text)?;
+    let mut all = s.key_overrides();
+    let n = incoming.len();
+    for (k, v) in incoming {
+        all.insert(k, v);
+    }
+    crate::fsx::write_json(&s.key_overrides_file(), &all).map_err(text)?;
+    Ok(n)
+}
+
 /// Write a key into the JSON a VISE script saves (`.data/<script>.json`) so "only in game" script
 /// keys changed in the manager really take effect in the game. `blank` picks the script's off value.
 #[tauri::command(async)]
@@ -5731,8 +5779,9 @@ pub fn run() {
             extras::profile_export, extras::profile_import, extras::storage_usage, extras::storage_clear,
             extras::community_health_get, extras::community_health_sync, extras::community_health_import, extras::community_contribution, extras::community_contribution_save,
             extras::ai_chat, extras::ai_test, extras::notify, extras::tray_update,
-            crate::modtranslate::mod_translate_list, crate::modtranslate::mod_translate_scan, crate::modtranslate::mod_translate_run, crate::modtranslate::mod_translate_restore,
-            crate::multiplayer::mp_servers,
+            keys_scheme_export, keys_scheme_import,
+            crate::modtranslate::mod_translate_list, crate::modtranslate::mod_translate_scan, crate::modtranslate::mod_translate_preview, crate::modtranslate::mod_translate_run, crate::modtranslate::mod_translate_restore,
+            crate::multiplayer::mp_servers, crate::multiplayer::mp_local, crate::multiplayer::mp_launch_fastermp,
             crate::aiagent::agent_skills, crate::aiagent::agent_skill_read, crate::aiagent::agent_mcp_probe, crate::aiagent::agent_mcp_call,
             crate::aiagent::agent_write_document, crate::aiagent::agent_read_file, crate::aiagent::agent_run_command
         ])

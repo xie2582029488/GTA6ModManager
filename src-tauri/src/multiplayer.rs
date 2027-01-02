@@ -1,6 +1,8 @@
 //! Live FasterMP server list for the Multiplayer page. The official public API is read directly;
 //! the frontend only previews it and lets the user copy a join address or open the official site.
 
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
@@ -123,9 +125,102 @@ async fn fetch_servers(client: &reqwest::Client) -> Result<MpServerList> {
     Ok(parse_payload(&list, stats.as_ref(), now_secs()))
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MpLocal {
+    pub installed: bool,
+    pub path: Option<String>,
+    pub size: u64,
+    pub modified: Option<u64>,
+    pub searched: Vec<String>,
+}
+
 #[tauri::command(async)]
 pub async fn mp_servers(s: Tauri<'_, App>) -> Res<MpServerList> {
     fetch_servers(&s.net.client).await.map_err(err_text)
+}
+
+fn find_fastermp(dirs: &[PathBuf]) -> Option<PathBuf> {
+    let is_exe = |p: &Path| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.to_ascii_lowercase())
+            .is_some_and(|n| n == "fastermp.exe" || n == "fastermp-launcher.exe" || n == "fastermp_launcher.exe")
+    };
+    for base in dirs {
+        if !base.is_dir() {
+            continue;
+        }
+        // Shallow breadth-first search: the runner folder itself and up to three nested folders.
+        let mut queue: Vec<(PathBuf, u8)> = vec![(base.clone(), 0)];
+        while let Some((dir, depth)) = queue.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let entries: Vec<_> = rd.flatten().collect();
+            for e in &entries {
+                let p = e.path();
+                if p.is_file() && is_exe(&p) {
+                    return Some(p);
+                }
+            }
+            if depth < 3 {
+                for e in entries {
+                    let p = e.path();
+                    if p.is_dir()
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .map(|n| {
+                                let low = n.to_ascii_lowercase();
+                                !low.starts_with('.') && low != "node_modules" && low != "target" && low != "cache"
+                            })
+                            .unwrap_or(false)
+                    {
+                        queue.push((p, depth + 1));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command(async)]
+pub async fn mp_local(runner_dir: Option<String>, game_dir: Option<String>) -> Res<MpLocal> {
+    let dirs: Vec<PathBuf> = [runner_dir, game_dir]
+        .into_iter()
+        .flatten()
+        .map(|d| PathBuf::from(d.trim()))
+        .filter(|d| !d.as_os_str().is_empty())
+        .collect();
+    let searched = dirs.iter().map(|d| d.to_string_lossy().to_string()).collect();
+    let found = find_fastermp(&dirs);
+    let (size, modified) = found
+        .as_ref()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map(|m| {
+            (
+                m.len(),
+                m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()),
+            )
+        })
+        .unwrap_or((0, None));
+    Ok(MpLocal { installed: found.is_some(), path: found.map(|p| p.to_string_lossy().to_string()), size, modified, searched })
+}
+
+/// Start a FasterMP client previously found in the runner/game folders. Never downloads or starts anything unknown.
+#[tauri::command(async)]
+pub async fn mp_launch_fastermp(runner_dir: Option<String>, game_dir: Option<String>) -> Res<()> {
+    let dirs: Vec<PathBuf> = [runner_dir, game_dir]
+        .into_iter()
+        .flatten()
+        .map(|d| PathBuf::from(d.trim()))
+        .filter(|d| !d.as_os_str().is_empty())
+        .collect();
+    let exe = find_fastermp(&dirs).ok_or_else(|| "未在启动器或游戏目录中检测到 FasterMP 客户端（FasterMP.exe）".to_string())?;
+    let mut cmd = Command::new(&exe);
+    if let Some(parent) = exe.parent() {
+        cmd.current_dir(parent);
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| format!("启动 FasterMP 失败：{e}"))
 }
 
 #[cfg(test)]
@@ -169,5 +264,17 @@ mod tests {
         assert!(out.items.is_empty());
         let out = parse_payload(&json!({"oops": 1}), None, 1);
         assert!(out.items.is_empty());
+    }
+
+    #[test]
+    fn finds_fastermp_exe_in_nested_runner_folder() {
+        let dir = std::env::temp_dir().join(format!("palm-mp-test-{}", std::process::id()));
+        let sub = dir.join("mods").join("multiplayer");
+        std::fs::create_dir_all(&sub).unwrap();
+        let exe = sub.join("FasterMP.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let found = find_fastermp(&[dir.clone()]).unwrap();
+        assert_eq!(found, exe);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

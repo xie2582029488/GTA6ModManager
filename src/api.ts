@@ -639,11 +639,17 @@ export const api = {
   keyOverride: (uid: string, action: string, key: string | null, file?: string | null) => invoke<void>("key_override", { uid, action, key, file: file ?? null }),
   keyScriptWrite: (id: string, path: string, field: string, key: string, blank: boolean, action: string, file?: string | null) =>
     invoke<void>("key_script_write", { id, path, field, key, blank, action, file: file ?? null }),
+  keysSchemeExport: () => invoke<string>("keys_scheme_export"),
+  keysSchemeImport: (code: string) => invoke<number>("keys_scheme_import", { code }),
   modTranslateList: () => invoke<ModTranslateReport[]>("mod_translate_list"),
   modTranslateScan: (id: string) => invoke<ModTranslateReport>("mod_translate_scan", { id }),
-  modTranslateRun: (id: string, mode: "machine" | "ai", engine?: string | null) => invoke<ModTranslateResult>("mod_translate_run", { id, mode, engine: engine ?? null }),
+  modTranslatePreview: (id: string, mode: "machine" | "ai", engine?: string | null) => invoke<ModTranslatePreview>("mod_translate_preview", { id, mode, engine: engine ?? null }),
+  modTranslateRun: (id: string, mode: "machine" | "ai", engine?: string | null, overrides?: Record<string, string> | null) =>
+    invoke<ModTranslateResult>("mod_translate_run", { id, mode, engine: engine ?? null, overrides: overrides ?? null }),
   modTranslateRestore: (id: string) => invoke<ModTranslateResult>("mod_translate_restore", { id }),
   mpServers: () => invoke<MpServerList>("mp_servers"),
+  mpLocal: (runnerDir?: string | null, gameDir?: string | null) => invoke<MpLocal>("mp_local", { runnerDir: runnerDir ?? null, gameDir: gameDir ?? null }),
+  mpLaunchFastermp: (runnerDir?: string | null, gameDir?: string | null) => invoke<void>("mp_launch_fastermp", { runnerDir: runnerDir ?? null, gameDir: gameDir ?? null }),
   switchKeys: (id: string, uses: KeyUse[], on: boolean) => invoke<void>("keys_switch", { id, uses: uses.map((u) => [u.path, u.action]), on }),
   /** The list of keys in the game: switch it, or choose its key by key code. Null: this runner cannot show it. */
   keysInGame: (set?: boolean, key?: number) => invoke<{ on: boolean; key: string } | null>("keys_in_game", { set: set ?? null, key: key ?? null }),
@@ -871,8 +877,35 @@ export type ModTranslateReport = {
   files: ModTranslateFile[];
   mode?: string | null;
   backupAt?: string | null;
+  stale?: boolean;
+  memoryEntries?: number;
 };
-export type ModTranslateResult = { recordId: string; uid: string; name: string; mode: string; engine: string; files: string[]; strings: number; translated: number; backupDir: string; message: string };
+export type ModTranslateResult = {
+  recordId: string;
+  uid: string;
+  name: string;
+  mode: string;
+  engine: string;
+  files: string[];
+  strings: number;
+  translated: number;
+  reused?: number;
+  newlyTranslated?: number;
+  backupDir: string;
+  message: string;
+};
+export type ModTranslatePreviewItem = { file: string; path: string; kind: string; source: string; translation: string; cached: boolean };
+export type ModTranslatePreview = {
+  recordId: string;
+  uid: string;
+  name: string;
+  mode: string;
+  engine: string;
+  items: ModTranslatePreviewItem[];
+  strings: number;
+  cached: number;
+  aiConfigured: boolean;
+};
 
 export type MpServer = {
   name: string;
@@ -893,3 +926,5 @@ export type MpServerList = {
   fetchedAt: number;
   items: MpServer[];
 };
+
+export type MpLocal = { installed: boolean; path: string | null; size: number; modified: number | null; searched: string[] };
