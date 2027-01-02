@@ -4,6 +4,7 @@ import { api, type AgentSkill, type AiMessage, type AiToolCall, type McpServer, 
 import { Button, Head, useStore } from "../ui";
 import { fields, setValue } from "../ini";
 import { said } from "../modtext";
+import { getTranslateEngine } from "../live";
 
 const STORE = "palm.aichat.v2";
 const MAX_ROUNDS = 16;
@@ -32,7 +33,7 @@ const PROVIDERS = [
 ];
 
 const SYSTEM = `你是「GTA6 模组管理器」（作者：孤独的狼）内置的 AI Agent，不只是聊天助手：你可以自己规划步骤、连续调用工具，直接操作这台电脑上的管理器，直到把用户的任务真正做完。
-你可以：在模组市场搜索模组、查看详情与兼容性、安装模组、启用或禁用已装模组、修改按键、翻译文本、查看日志与问题、列出并应用配置档、打开软件页面、查看当前状态；还可以扫描并阅读外部 Skill（list_skills / read_skill）、调用用户配置的外部 MCP 工具（mcp_*）、创建 Markdown/CSV/XLSX/DOCX/HTML 文件（write_document）、读取本地文本文件（read_file）、在允许的权限档位下执行 PowerShell 命令（run_command）、查询上下文用量（context_usage）。
+你可以：在模组市场搜索模组、查看详情与兼容性、安装模组、启用或禁用已装模组、修改按键、翻译文本、把已安装模组的游戏内文字（UI、菜单、提示、对话等）翻译成中文并写入模组文件（translate_mod，可还原）、查看日志与问题、列出并应用配置档、打开软件页面、查看当前状态；还可以扫描并阅读外部 Skill（list_skills / read_skill）、调用用户配置的外部 MCP 工具（mcp_*）、创建 Markdown/CSV/XLSX/DOCX/HTML 文件（write_document）、读取本地文本文件（read_file）、在允许的权限档位下执行 PowerShell 命令（run_command）、查询上下文用量（context_usage）。
 规则：
 1. 涉及事实与操作时必须先调用工具，不要凭空编造模组名、版本、状态或按键。
 2. 面向目标自己拆解步骤，能连续完成就连续调用工具，不要停在“我可以帮你……”；直到结果已验证再汇报。
@@ -42,7 +43,8 @@ const SYSTEM = `你是「GTA6 模组管理器」（作者：孤独的狼）内�
 6. 用户要求使用某个外部技能或服务时，先用 list_skills 找到对应 Skill 并用 read_skill 读取其完整说明，再按说明执行；需要外部 MCP 时使用对应的 mcp_* 工具。
 7. 如果工具返回权限不足、用户拒绝、文件不存在或命令失败，如实说明并给出下一步，不假装成功。
 8. 安装、启停、改键、写文件、执行命令后，用一两句简体中文告诉用户做了什么、保存到哪里、结果如何。
-9. 回答简洁、直接，使用简体中文。`;
+9. 回答简洁、直接，使用简体中文。
+10. 用户要求翻译已安装模组的游戏内文字、UI、提示等时使用 translate_mod。调用 translate_mod 前先看 get_status 返回的 aiConfigured：若为 true（或你已从配置确认用户配置了 AI API Key），必须先询问用户「是否使用 AI 辅助翻译？」，用户明确同意才用 mode="ai"，用户拒绝或未选择则用 mode="machine"；若 aiConfigured 为 false，不要询问 AI 辅助翻译，直接使用 mode="machine" 普通翻译。不要替用户编造翻译结果，翻译完成后报告写入的文件数与条数，并提醒可在「模组列表 → 工具 → 模组翻译」还原原文。`;
 
 const TOOLS = [
   {
@@ -100,6 +102,23 @@ const TOOLS = [
   {
     type: "function",
     function: { name: "translate_text", description: "把一段英文/外文翻译成中文。", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } },
+  },
+  {
+    type: "function",
+    function: {
+      name: "translate_mod",
+      description:
+        "翻译已安装模组的游戏内文字（UI、菜单、提示、对话等）并写入模组文件，原文件会自动备份，可传 restore=true 还原。调用前若已配置 AI API Key，必须先询问用户是否使用 AI 辅助翻译，用户同意才用 mode=ai；未配置 AI API Key 时不要询问，直接用 mode=machine。",
+      parameters: {
+        type: "object",
+        properties: {
+          mod: { type: "string", description: "recordId、uid 或模组名称（可部分匹配）" },
+          mode: { type: "string", enum: ["machine", "ai"], description: "翻译模式：machine 普通机器翻译（默认），ai AI 辅助翻译（需用户已配置 API Key 且明确同意）" },
+          restore: { type: "boolean", description: "传 true 时还原该模组由管理器翻译前的原文" },
+        },
+        required: ["mod"],
+      },
+    },
   },
   {
     type: "function",
@@ -605,6 +624,7 @@ export function AiChat() {
           downloadsActive: s.items.filter((i) => i.state === "active" || i.state === "queued").length,
           theme: set.accent,
           gameDir: s.boot.settings.gameDir,
+          aiConfigured: !!(s.boot.settings.aiApiKey ?? "").trim(),
         };
       case "install_mod": {
         const needle = String(args.mod ?? "");
@@ -655,6 +675,36 @@ export function AiChat() {
         if (!text.trim()) return { error: "没有可翻译的文本。" };
         const r = await api.translateText(text);
         return { translated: r.text, engine: r.engine };
+      }
+      case "translate_mod": {
+        const needle = String(args.mod ?? "");
+        if (!needle.trim()) return { error: "请指定要翻译的模组（recordId、uid 或名称）。" };
+        if (args.restore) {
+          const res = await api.modTranslateRestore(needle);
+          await s.reload();
+          return { ok: true, restored: true, message: res.message, files: res.files };
+        }
+        const hasAi = !!(s.boot.settings.aiApiKey ?? "").trim();
+        const mode: "machine" | "ai" = args.mode === "ai" ? "ai" : "machine";
+        if (mode === "ai" && !hasAi) return { error: "用户还没有配置 AI API Key，不能使用 AI 辅助翻译；请改用 mode=machine 普通翻译。" };
+        const report = await api.modTranslateScan(needle);
+        if (!report.needsTranslation) {
+          return {
+            ok: true,
+            already: true,
+            name: report.name,
+            message: report.translatedByManager
+              ? "该模组已由管理器翻译过；如需还原请传 restore=true。"
+              : report.explicitLocale
+                ? "该模组已自带中文语言文件，无需翻译。"
+                : report.translatable === 0
+                  ? "该模组没有找到可翻译的游戏内文字（可能是纯二进制模组）。"
+                  : "该模组已有中文内容，无需翻译。",
+          };
+        }
+        const res = await api.modTranslateRun(report.recordId, mode, getTranslateEngine());
+        await s.reload();
+        return { ok: true, mode: res.mode, engine: res.engine, name: res.name, files: res.files, strings: res.strings, translated: res.translated, message: res.message };
       }
       case "read_diagnostics": {
         const lines = Math.min(120, Math.max(5, Number(args.lines) || 25));
@@ -739,7 +789,7 @@ export function AiChat() {
           else {
             try {
               const savedPerm = s.boot.settings.aiPermission ?? "ask";
-              const modChange = ["install_mod", "set_mod_enabled", "change_key", "apply_preset"].includes(name);
+              const modChange = ["install_mod", "set_mod_enabled", "change_key", "apply_preset", "translate_mod"].includes(name);
               let denied = false;
               if (savedPerm === "ask" && modChange) {
                 const ok = await askApproval(name, args);

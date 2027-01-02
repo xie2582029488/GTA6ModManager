@@ -10,7 +10,7 @@ import { healthName, healthOf } from "./health";
 import { named, said } from "./modtext";
 import { play } from "./sound";
 
-export type Page = "home" | "discover" | "modpacks" | "installed" | "packages" | "downloads" | "runners" | "keys" | "help" | "settings" | "ai";
+export type Page = "home" | "discover" | "modpacks" | "installed" | "packages" | "downloads" | "multiplayer" | "runners" | "keys" | "help" | "settings" | "ai";
 
 export type Store = {
   boot: Boot;

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Bot, Boxes, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, ScrollText, Layers, Minus, Package as PackageIcon, Play, Search, Settings as Gear, Square, TriangleAlert, X } from "lucide-react";
-import { api, MOD_FILES, pickLauncher, unread, versionText, type Boot, type Catalogue, type Chat, type Draft, type Installed, type Item, type Mail, type Stars, type Updates, type Word, VICEHOOK, VISE } from "./api";
+import { Bot, Boxes, Check, CircleHelp, Compass, Cpu, Download, House, Inbox as Tray, Keyboard, ScrollText, Layers, Minus, Package as PackageIcon, Play, Search, Settings as Gear, Square, TriangleAlert, Users, X } from "lucide-react";
+import { api, MOD_FILES, pickLauncher, unread, versionText, type Boot, type Catalogue, type Chat, type Draft, type Installed, type Item, type Mail, type ModTranslateReport, type Stars, type Updates, type Word, VICEHOOK, VISE } from "./api";
 import { again, useInstaller, type Failed } from "./install";
 import { usePacks } from "./packs";
 import { en, resolve, setLang, t, tn, tr } from "./i18n";
@@ -28,6 +28,8 @@ import { KeysPage } from "./pages/Keys";
 import { DeckKeeper } from "./pages/StreamDeck";
 import { Finder } from "./pages/Finder";
 import { Notes } from "./pages/Notes";
+import { ModTranslatePrompt } from "./pages/ModTranslate";
+import { Multiplayer } from "./pages/Multiplayer";
 import { VodkaWarning } from "./pages/Vodka";
 import { WarningsNote } from "./pages/Warnings";
 import { CrashReports } from "./pages/CrashReports";
@@ -62,6 +64,7 @@ const NAV: [Page, string, typeof House][] = [
   ["modpacks", en("Modpacks"), Boxes],
   ["packages", en("Packages"), PackageIcon],
   ["downloads", en("Downloads"), Download],
+  ["multiplayer", "多人联机", Users],
   ["runners", en("Runners"), Cpu],
   ["ai", "AI 助手", Bot],
   ["settings", en("Settings"), Gear],
@@ -76,6 +79,7 @@ const RAIL: [Page, string, typeof House][] = [
   ["installed", en("Your mods"), Layers],
   ["packages", en("Packages"), PackageIcon],
   ["downloads", en("Downloads"), Download],
+  ["multiplayer", "多人联机", Users],
   ["runners", en("Runners"), Cpu],
   ["ai", "AI 助手", Bot],
 ];
@@ -266,11 +270,17 @@ export function App() {
     [attempt],
   );
 
+  const [translateAsk, setTranslateAsk] = useState<ModTranslateReport | null>(null);
   const installedNow = useCallback(
-    async (name: string, added: string[]) => {
+    async (name: string, added: string[], uid?: string) => {
       toast(t("{name} is installed", { name }));
       if (added.length) toast(t("{name} brought new parts: {list}. To leave them out, open the mod in Your mods and press Choose parts under Advanced.", { name, list: added.join(", ") }), true);
       await reload();
+      // After every install, check whether the mod has the user's language text; offer translation when it is missing.
+      if (uid) {
+        const rep = await api.modTranslateScan(uid).catch(() => null);
+        if (rep?.needsTranslation) setTranslateAsk((was) => was ?? rep);
+      }
       // An update keeps the version before in a backup set: offer the one-click rollback right in the toast.
       const rb = (await api.updateRollbacks().catch(() => [])).find((r) => r.name === name);
       if (rb) {
@@ -1016,6 +1026,8 @@ export function App() {
               <Packages />
             ) : page === "downloads" ? (
               <Downloads />
+            ) : page === "multiplayer" ? (
+              <Multiplayer />
             ) : page === "runners" ? (
               <Runners />
             ) : page === "ai" ? (
@@ -1032,6 +1044,7 @@ export function App() {
       )}
       {ask && <AskDialog key={ask.review?.token ?? ask.uid} ask={ask} />}
       {ai && <AskAi c={ai} onClose={() => setAi(null)} />}
+      {translateAsk && <ModTranslatePrompt report={translateAsk} onClose={() => setTranslateAsk(null)} onDone={() => setTranslateAsk(null)} />}
       {guide === "wanted" && anySent && boot.settings.onboarded && boot.settings.crashReports !== null && !covered && (
         <InboxGuide
           onOpen={() => openInbox("opened")}

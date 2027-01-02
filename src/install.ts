@@ -52,7 +52,7 @@ const alsoStopped = (why: string, names: string[]) => (names.length ? `${why.rep
 const whatBlocked = async (t: Target): Promise<Blocked> =>
   (await api.blocked(t.key).catch(() => null)) ?? { file: t.name, inner: [], threat: null, version: null, from: "", sha256: null, published: false, grade: "unnamed" };
 
-export function useInstaller(onInstalled: (name: string, added: string[]) => Promise<void>, fail: (text: string, failed: Failed) => void, fetchLoaders: () => boolean, doubt: (uid: string) => Word | null, kept: (name: string, program?: string) => void, reload: () => Promise<void>) {
+export function useInstaller(onInstalled: (name: string, added: string[], uid: string) => Promise<void>, fail: (text: string, failed: Failed) => void, fetchLoaders: () => boolean, doubt: (uid: string) => Word | null, kept: (name: string, program?: string) => void, reload: () => Promise<void>) {
   const [jobs, setJobs] = useState<Record<string, Job>>({});
   const [asks, setAsks] = useState<Ask[]>([]);
   /** Each install under way, with how it ends. */
@@ -319,7 +319,7 @@ export function useInstaller(onInstalled: (name: string, added: string[]) => Pro
         // A setup program has to run again for each version. Other programs only need the word once.
         const program = plan.alone ? targets.find((_, i) => /\.(exe|msi|msix|scr|com|pif)$/i.test(plan.files[i].rel)) : undefined;
         if (program && (!installed || /setup|install/i.test(program.split(/[\\/]/).pop()!))) kept(t.name, program);
-        await onInstalled(t.name, added);
+        await onInstalled(t.name, added, t.key);
         await new Promise((r) => setTimeout(r, 1600));
         ok = true;
         return true;

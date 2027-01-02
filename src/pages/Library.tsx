@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowUpCircle, Bookmark, Boxes, Bug, Check, ChevronDown, Copy, Download, ExternalLink, FolderOpen, FolderSearch, Gamepad2, Layers, LayoutGrid, List, ListTree, Package, RefreshCw, RotateCcw, Search, Share2, SlidersHorizontal, Trash2, TriangleAlert, Wrench, X } from "lucide-react";
+import { ArrowUpCircle, Bookmark, Boxes, Bug, Check, ChevronDown, Copy, Download, ExternalLink, FolderOpen, FolderSearch, Gamepad2, Languages, Layers, LayoutGrid, List, ListTree, Package, RefreshCw, RotateCcw, Search, Share2, SlidersHorizontal, Trash2, TriangleAlert, Wrench, X } from "lucide-react";
 import { ago, api, CATEGORIES, day, isProgram, pickMod, programs, SOURCES, VICEHOOK, VISE, type Foundation, type Installed, type Loose, type ModInfo, type Rollback, type Spot } from "../api";
 import { Art, Button, Category, Empty, Findings, gameMoved, Get, Head, Modal, Switch, Tabs, useStore, Run, RunList, verdictText, wordNow } from "../ui";
 import { GameMods } from "./GameMods";
@@ -13,6 +13,7 @@ import { Share } from "./Share";
 import { LoadOrder } from "./LoadOrder";
 import { Presets } from "./Presets";
 import { Transfer } from "./Transfer";
+import { ModTranslate } from "./ModTranslate";
 import { en, t, tn, tr } from "../i18n";
 import { named, said, useModTextTick } from "../modtext";
 
@@ -20,7 +21,7 @@ const NEEDS: Record<string, string> = { vise: "VISE", vicehook: "ViceHook", "scr
 const SORTS: Record<string, string> = { name: en("Name"), changed: en("Last changed"), type: en("Type of mod"), attention: en("Problems first") };
 const VERDICT = { red: 0, yellow: 1, green: 2 };
 const TABS = ["all", "enabled", "disabled", "updates"];
-const TOOLS = ["tools", "sets", "presets", "order", "hunt", "loaders", "folders", "game", "share", "copy"];
+const TOOLS = ["tools", "sets", "presets", "translate", "order", "hunt", "loaders", "folders", "game", "share", "copy"];
 /** Tiles, or a list whose rows unfold. Kept across starts, like the view of Discover. */
 const VIEWS = [
   ["tiles", en("Tiles"), LayoutGrid],
@@ -604,6 +605,7 @@ export function Library() {
   const tools: [id: string, name: string, about: string, icon: ReactNode, count?: number][] = [
     ["sets", t("Mod sets"), t("Switch a whole selection of mods at once."), <Layers size={18} />],
     ["presets", t("Presets"), t("Save mods, keys and graphics as a preset and switch in one click."), <Bookmark size={18} />],
+    ["translate", "模组翻译", "把模组的游戏内文字、UI 和提示翻译成中文，支持普通翻译与 AI 辅助翻译。", <Languages size={18} />],
     ["order", t("Load order"), t("Drag mods into their load order, see dependencies and loops."), <ListTree size={18} />],
     ["hunt", t("Find a crashing mod"), t("Palm finds the mod that crashes the game with you."), <Bug size={18} />],
     ["loaders", t("Loaders"), t("VISE and ViceHook, which other mods run on."), <Boxes size={18} />, baseUpdates.length],
@@ -829,6 +831,7 @@ export function Library() {
               </ul>
             )}
             {tool === "sets" && <Sets />}
+            {tool === "translate" && <ModTranslate />}
             {tool === "order" && <LoadOrder />}
             {tool === "presets" && <Presets />}
             {tool === "loaders" && foundations}

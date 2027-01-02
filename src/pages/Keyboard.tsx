@@ -339,7 +339,7 @@ export function Keyboard({
   const dragRef = useRef<{ list: Use[]; from: string; over: string | null } | null>(null);
   const suppress = useRef(false);
   // The action names written by mod authors are translated live and cached, same as the key list.
-  const actionWords = useLiveMany([...new Set(all.flatMap((m) => m.keys.filter((k) => k.origin === "settings" && !k.pad).map((k) => k.action)))]);
+  const actionWords = useLiveMany([...new Set(all.flatMap((m) => m.keys.filter((k) => !k.pad && (k.origin === "settings" || k.origin === "text")).map((k) => k.action)))]);
   // The layout may change while Palm is open, as with Win+Space.
   useEffect(() => {
     const read = () => void api.keyboard().then(setBoard, () => {});

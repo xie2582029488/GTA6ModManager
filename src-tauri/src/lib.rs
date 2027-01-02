@@ -25,6 +25,8 @@ pub mod known;
 pub mod library;
 pub mod mcp;
 pub mod modpacks;
+pub mod modtranslate;
+pub mod multiplayer;
 pub mod net;
 pub mod order;
 pub mod pe;

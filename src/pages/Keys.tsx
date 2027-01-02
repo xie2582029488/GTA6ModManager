@@ -197,7 +197,7 @@ function KeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClose: ()
 const ofHook = (m: ModKeys, k: KeyUse) => m.uid === VICEHOOK && k.origin === "loader" && k.action !== "ViceMenu";
 /** Saved by a mod's script, not a line in a settings file. */
 const ofScript = (k: KeyUse) => k.origin === "settings" && !!k.path?.toLowerCase().endsWith(".json");
-const why = (k: KeyUse) => (ofScript(k) ? t("Change this key in the mod's own menu in the game") : k.origin === "loader" ? t("Switch it at the loader under Your mods") : k.origin === "text" ? t("Palm finds this key only in the description. If it can be changed, then in the mod's own menu in the game.") : k.origin === "runner" ? "点击铅笔修改启动器按键" : t("This key is built into the runner and cannot be changed"));
+const why = (k: KeyUse) => (ofScript(k) ? "可直接写入脚本保存的按键配置（重启游戏后生效）" : k.origin === "loader" ? t("Switch it at the loader under Your mods") : k.origin === "text" ? "该按键仅见于模组说明，模组没有可写入的按键配置，管理器无法改变游戏内按键" : k.origin === "runner" ? "点击铅笔修改启动器按键" : t("This key is built into the runner and cannot be changed"));
 /** The runner's keys are the game's own controls; they are not switched off here. */
 const canSwitch = (m: ModKeys, k: KeyUse) => k.can && !!m.record && m.uid !== "runner";
 const canEdit = (k: KeyUse, m: ModKeys) => k.editable || ofHook(m, k) || (!k.pad && (!!k.key || !!k.blank));
@@ -291,7 +291,58 @@ function RunnerKeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClo
   );
 }
 
-/** Keys marked "only in game" (description text, JSON scripts or mod-managed menus) get a manager-side override. */
+/** Keys marked "only in game" (JSON script settings) are written straight into the script's saved JSON so they take effect in the game. */
+function ScriptKeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClose: () => void }) {
+  const s = useStore();
+  const [busy, setBusy] = useState(false);
+  const apply = async (key: string, blank: boolean) => {
+    if (busy || !mod.record || !use.path || !use.id) return;
+    setBusy(true);
+    const picked = isMouseKey(key) ? canonMouse(key) : key;
+    const done = await s.attempt(
+      () => api.keyScriptWrite(mod.record!, use.path!, use.id!, picked, blank, use.action, use.file),
+      blank ? "已设为空白按键（已写入脚本保存的配置）" : `已设置为 ${keyShow(picked)}（已写入脚本保存的配置）`,
+    );
+    if (done) {
+      onClose();
+      await s.reload();
+    }
+    setBusy(false);
+  };
+  return (
+    <Modal
+      title={`修改按键：${shownModName(s, mod)} · ${use.action}`}
+      onClose={onClose}
+      locked={busy}
+      wide
+      glass
+      onEscape={() => void apply("", true)}
+      foot={
+        <>
+          <Button disabled={busy} onClick={() => void apply("", true)}>
+            设为空白按键 (Esc)
+          </Button>
+          <Button kind="main" disabled={busy} onClick={onClose}>
+            {t("Close")}
+          </Button>
+        </>
+      }
+    >
+      <p className="soft">
+        当前按键：<kbd>{use.blank ? "空白" : use.key ? keyShow(use.key) : "未设置"}</kbd>。该按键由模组脚本保存在 JSON 配置中（{from(use)}），
+        修改会直接写入这份配置，重启游戏或重新加载模组后生效；若脚本没有提供该按键选项，会提示无法写入。
+      </p>
+      <KeyPicker
+        value={use.blank ? "" : isMouseKey(use.key) ? canonMouse(use.key) : use.key}
+        onPick={(key) => {
+          if (!busy && key) void apply(key, false);
+        }}
+      />
+    </Modal>
+  );
+}
+
+/** Keys named only in a mod's description have no settings line to write; the manager can only keep an override for its own views. */
 function OverrideKeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onClose: () => void }) {
   const s = useStore();
   const [busy, setBusy] = useState(false);
@@ -301,7 +352,7 @@ function OverrideKeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onC
     const picked = key === null ? null : key === "" ? "" : isMouseKey(key) ? canonMouse(key) : key;
     const done = await s.attempt(
       () => api.keyOverride(mod.uid, use.action, picked, use.file),
-      picked === null ? "已恢复原按键" : picked === "" ? "已设为空白按键" : `已设置为 ${keyShow(picked)}`,
+      picked === null ? "已恢复管理器显示" : picked === "" ? "已保存管理器覆盖：空白按键（不改变游戏内按键）" : `已保存管理器覆盖：${keyShow(picked)}（不改变游戏内按键）`,
     );
     if (done) {
       onClose();
@@ -333,8 +384,8 @@ function OverrideKeyEdit({ mod, use, onClose }: { mod: ModKeys; use: KeyUse; onC
       }
     >
       <p className="soft">
-        当前按键：<kbd>{use.blank ? "空白" : use.key ? keyShow(use.key) : "未设置"}</kbd>。该按键标记为「仅限游戏内」（{from(use)}），
-        修改后会写入管理器的按键覆盖，用于按键总览、快捷键渲染与冲突检测；如果模组支持在游戏内菜单改键，请在游戏里同步为同一按键。
+        当前按键：<kbd>{use.blank ? "空白" : use.key ? keyShow(use.key) : "未设置"}</kbd>。该按键只出现在模组说明中（{from(use)}），模组没有提供可写入的按键配置，
+        管理器无法改变它在游戏里的实际按键；这里的修改只覆盖管理器中的显示（按键总览、快捷键渲染与冲突检测），不会改变游戏内按键。请在游戏内菜单或其启动器菜单中修改。
       </p>
       <KeyPicker
         value={use.blank ? "" : isMouseKey(use.key) ? canonMouse(use.key) : use.key}
@@ -479,11 +530,11 @@ function Keys() {
   }, [s.catalogue, s.loading]);
   useEffect(() => void api.keybindings().then(setAll, () => setAll([])), [s.tick, s.catalogue]);
   const liveActions = useMemo(
-    () => [...new Set((all ?? []).flatMap((m) => m.keys.filter((k) => k.origin === "settings" && !k.pad).map((k) => k.action)))],
+    () => [...new Set((all ?? []).flatMap((m) => m.keys.filter((k) => k.origin === "text" || (k.origin === "settings" && !k.pad)).map((k) => k.action)))],
     [all],
   );
   const actionWords = useLiveMany(liveActions);
-  const actionText = (k: KeyUse) => (k.origin === "settings" && !k.pad ? actionWords[k.action] ?? k.action : t(k.action));
+  const actionText = (k: KeyUse) => (k.origin === "text" || (k.origin !== "loader" && !k.pad) ? actionWords[k.action] ?? t(k.action) : t(k.action));
   if (!all) return <p className="soft">{t("Reading the keys of your mods.")}</p>;
   // A key two switched-on mods state is the one thing worth pointing at.
   const shared = clashes(all, modName);
@@ -529,6 +580,14 @@ function Keys() {
   const rebind = async (m: ModKeys, k: KeyUse, picked: string, vk?: number): Promise<boolean> => {
     if (m.uid === "runner" && k.origin === "runner") {
       const done = await s.attempt(() => api.keyOverride("runner", k.action, picked), `已修改按键：${keyShow(picked)}`);
+      if (done) await s.reload();
+      return done;
+    }
+    if (ofScript(k) && k.id && k.path && m.record) {
+      const done = await s.attempt(
+        () => api.keyScriptWrite(m.record!, k.path!, k.id!, picked, picked === "", k.action, k.file),
+        `已修改按键：${keyShow(picked)}`,
+      );
       if (done) await s.reload();
       return done;
     }
@@ -638,7 +697,7 @@ function Keys() {
                       type="button"
                       className="icon"
                       disabled={!canEdit(k, m) || running}
-                      title={canEdit(k, m) ? (!k.editable && !ofHook(m, k) && m.uid !== "runner" ? "修改按键（写入管理器按键覆盖）" : t("Change this key")) : ofScript(k) ? why(k) : k.origin === "loader" ? t("Change this key in the menu itself") : m.uid === "runner" ? "点击铅笔修改启动器按键" : t("Palm found this key in the description, not in a settings file, so it cannot change it")}
+                      title={canEdit(k, m) ? (!k.editable && !ofHook(m, k) && m.uid !== "runner" ? (ofScript(k) ? "修改按键（直接写入脚本保存的配置）" : "修改管理器显示覆盖（不改变游戏内按键）") : t("Change this key")) : ofScript(k) ? why(k) : k.origin === "loader" ? t("Change this key in the menu itself") : m.uid === "runner" ? "点击铅笔修改启动器按键" : t("Palm found this key in the description, not in a settings file, so it cannot change it")}
                       aria-label={t("Change the key for {option}", { option: k.action })}
                       onClick={() => setEdit({ mod: m, use: k })}
                     >
@@ -685,6 +744,8 @@ function Keys() {
           <RunnerKeyEdit mod={edit.mod} use={edit.use} onClose={() => setEdit(null)} />
         ) : ofHook(edit.mod, edit.use) ? (
           <HookEdit use={edit.use} onClose={() => setEdit(null)} />
+        ) : ofScript(edit.use) && edit.use.id && edit.use.path ? (
+          <ScriptKeyEdit mod={edit.mod} use={edit.use} onClose={() => setEdit(null)} />
         ) : edit.use.editable ? (
           <KeyEdit mod={edit.mod} use={edit.use} onClose={() => setEdit(null)} />
         ) : (

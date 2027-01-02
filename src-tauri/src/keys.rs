@@ -559,6 +559,8 @@ fn buttons(value: &str) -> Option<String> {
 /// A key or controller option of a settings file, also one that names no key right now.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Stated {
+    /// The option's id in a script-saved JSON settings file (empty for INI-like options).
+    pub id: String,
     pub name: String,
     /// Empty when the option names none.
     pub key: String,
@@ -736,6 +738,7 @@ fn declared(text: &str, script: &str) -> Vec<(String, Stated)> {
         let off = is_off(&value);
         let home = if is_off(&start) { String::new() } else { start };
         let s = Stated {
+            id: id.clone(),
             name: first(&CALLED).unwrap_or_else(|| id.clone()),
             key: key_of(if off { &home } else { &value }),
             value,
@@ -753,6 +756,39 @@ fn declared(text: &str, script: &str) -> Vec<(String, Stated)> {
 
 fn scripted(text: &str, script: &str) -> Vec<Stated> {
     declared(text, script).into_iter().map(|(_, s)| s).collect()
+}
+
+/// Change one option in the JSON a script saves (VISE `.data/<script>.json`). `target_key` is the
+/// keyboard/mouse key name; `blank` picks the script's own off value. Returns (new text, old value, new value).
+pub fn rebind_script(text: &str, script: &str, id: &str, target_key: &str, blank: bool) -> Option<(String, String, String)> {
+    let heads: Vec<_> = DECLARED.captures_iter(script).map(|c| (c.get(0).map_or(0, |m| m.start()), c[1].to_string())).collect();
+    let pos = heads.iter().position(|(_, x)| x == id)?;
+    let at = heads[pos].0;
+    let block = &script[at..heads.get(pos + 1).map_or(script.len(), |h| h.0)];
+    let block = block.split("\n}").next().unwrap_or(block);
+    let choices: Vec<(String, String)> = CHOICE.captures_iter(block).map(|c| (c[1].to_string(), c[2].to_string())).collect();
+    let pad = NAMES_PAD.is_match(id);
+    let new = if blank {
+        choices.iter().find(|(v, _)| is_off(v)).map(|(v, _)| v.clone())?
+    } else {
+        let want = named(target_key, pad).unwrap_or_else(|| target_key.trim().to_string());
+        choices
+            .iter()
+            .find(|(v, l)| {
+                named(l, pad).is_some_and(|x| x.eq_ignore_ascii_case(&want))
+                    || l.eq_ignore_ascii_case(&want)
+                    || v.eq_ignore_ascii_case(&want)
+                    || v.eq_ignore_ascii_case(target_key.trim())
+            })
+            .map(|(v, _)| v.clone())?
+    };
+    let range = saved(text, id)?;
+    let old = text[range.clone()].to_string();
+    if old == new {
+        return Some((text.to_string(), old.clone(), new));
+    }
+    let now = format!("{}{}{}", &text[..range.start], new, &text[range.end..]);
+    Some((now, old, new))
 }
 
 /// `switched` for what a script saved, by the option's name.
@@ -1030,5 +1066,25 @@ local other = { { "off", "F9" } }
             assert_eq!(codes(0xDB)[0], 0xDB);
             println!("0xDB: {bare} {held} {:X?}", codes(0xDB));
         }
+    }
+
+    #[test]
+    fn script_saved_key_is_really_written_to_json() {
+        let script = r#"
+local opts = {
+    { id = "key", name = "Keyboard Shortcut", start = "F3", choices = { { "F3", "F3" }, { "HOME", "Home" }, { "off", "Off" } } },
+    { id = "near_key", name = "Nearest: Keyboard", start = "off", choices = { { "off", "Off" }, { "F8", "F8" } } },
+}
+"#;
+        let json = r#"{"last":{"n":"p:pad=1"},"settings":{"key":"F3","near_key":"off"}}"#;
+        let got: Vec<_> = scripted(json, script).into_iter().map(|s| (s.id, s.name, s.key)).collect();
+        assert!(got.iter().any(|(id, _, _)| id == "key"));
+        let (next, old, new) = rebind_script(json, script, "key", "Home", false).expect("Home is offered for key");
+        assert_eq!((old.as_str(), new.as_str()), ("F3", "HOME"));
+        assert!(next.contains("\"key\":\"HOME\""));
+        assert!(rebind_script(json, script, "key", "F8", false).is_none(), "a key the script does not offer is refused");
+        let (blank, _, off) = rebind_script(json, script, "key", "", true).expect("off choice exists");
+        assert_eq!(off, "off");
+        assert!(blank.contains("\"key\":\"off\""));
     }
 }

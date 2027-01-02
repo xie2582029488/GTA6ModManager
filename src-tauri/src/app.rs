@@ -2860,6 +2860,8 @@ pub struct KeyUse {
     pub off: bool,
     /// Works only in the mod's own menu or map, so it takes no key from the game or another mod.
     pub inside: bool,
+    /// The option id in a script-saved JSON settings file, when this key comes from one.
+    pub id: Option<String>,
     /// Controller buttons, not a key.
     pub pad: bool,
     /// Palm can switch it off in the mod's settings.
@@ -2958,6 +2960,30 @@ fn key_override(s: Tauri<App>, uid: String, action: String, key: Option<String>,
         }
     }
     crate::fsx::write_json(&s.key_overrides_file(), &all).map_err(text)
+}
+
+/// Write a key into the JSON a VISE script saves (`.data/<script>.json`) so "only in game" script
+/// keys changed in the manager really take effect in the game. `blank` picks the script's off value.
+#[tauri::command(async)]
+fn key_script_write(s: Tauri<App>, id: String, path: PathBuf, field: String, key: String, blank: bool, action: String, file: Option<String>) -> Res<()> {
+    (|| -> Result<()> {
+        let rec = s.library.load()?.into_iter().find(|r| r.id == id).context("模组记录不存在")?;
+        let current = s.option_file(&id, &path)?;
+        let script = crate::keys::script_of(&path).context("找不到这个脚本保存的配置文件对应的模组脚本")?;
+        let (now, old, new) = crate::keys::rebind_script(&current, &script, &field, &key, blank).context("模组脚本没有提供这个按键选项，无法直接写入")?;
+        if now != current {
+            crate::fsx::write_atomic(&path, now.as_bytes())?;
+            say(&s.data, &format!("{}: key {} changed from {} to {} in {}", rec.info.name, field, old, new, path.display()));
+        }
+        // A manager-side override for the same row would shadow what was just written; drop it.
+        let mut all = s.key_overrides();
+        let mark = format!("{}\u{1}{}\u{1}{}", rec.info.uid, file.unwrap_or_default(), action);
+        if all.remove(&mark).is_some() {
+            crate::fsx::write_json(&s.key_overrides_file(), &all)?;
+        }
+        Ok(())
+    })()
+    .map_err(text)
 }
 
 #[tauri::command]
@@ -3191,6 +3217,7 @@ pub(crate) fn keybindings_now(s: &App) -> Result<Vec<ModKeys>> {
                     editable,
                     off: off || k.off || by_palm.is_some(),
                     inside,
+                    id: script.then(|| k.id.clone()).filter(|x| !x.is_empty()),
                     pad: k.pad,
                     can: k.can && (editable || script && (!k.off || back)) && !off && !loader,
                     back,
@@ -5688,7 +5715,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             boot, dismiss_notice, save_settings, allow_program, find_folders, catalogue, catalogue_kept, verify_listings, releases, readme, pictures, precheck, translate_text, translate_many, translate_probe, mcp_clients, mcp_connect, mcp_disconnect, add_link, remove_link,
             download, site_open, site_close, site_say, site_pick, list_downloads, download_action, download_verify, prepare, choose, discard, install, installed, still_works, uninstall_preview,
-            uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, key_override, keys_switch, keys_in_game, keyboard, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
+            uninstall, set_enabled, check_updates, set_keep, set_source, rename_mod, merge_mods, own_matches, link_mod, mod_files, foundations, place_check, move_file, toggle_file, toggle_vise, suspect_keep_off, adopt, adopt_base, keybindings, key_override, keys_switch, keys_in_game, keyboard, key_script_write, vicehook_keys, stream_deck, stream_deck_save, stream_deck_install, stream_deck_link, stream_deck_export, program_icon, backups, restore_backup,
             purge_backups, log_tail, diagnostics, clear_cache, app_update, app_update_install, open_url, blocked, allow_blocked, defender_update, open_protection_history, restart_app, reveal,
             start_game, save_list, save_now, save_restore, save_forget, mod_sets, set_action, hunt_state, hunt_action, last_crash, undo_since, last_played,
             options_list, options_read, options_write, browser_files, palm_notes, notes_seen, vodka_seen, warnings_seen, add_target, set_runner_test, forget_target, copy_preview, copy_mods, copy_undo, game_mods, move_preview, move_runner, move_undo, move_keep, share_saves, runner_saves, saves_missing_mods, import_saves,
@@ -5704,6 +5731,8 @@ pub fn run() {
             extras::profile_export, extras::profile_import, extras::storage_usage, extras::storage_clear,
             extras::community_health_get, extras::community_health_sync, extras::community_health_import, extras::community_contribution, extras::community_contribution_save,
             extras::ai_chat, extras::ai_test, extras::notify, extras::tray_update,
+            crate::modtranslate::mod_translate_list, crate::modtranslate::mod_translate_scan, crate::modtranslate::mod_translate_run, crate::modtranslate::mod_translate_restore,
+            crate::multiplayer::mp_servers,
             crate::aiagent::agent_skills, crate::aiagent::agent_skill_read, crate::aiagent::agent_mcp_probe, crate::aiagent::agent_mcp_call,
             crate::aiagent::agent_write_document, crate::aiagent::agent_read_file, crate::aiagent::agent_run_command
         ])
