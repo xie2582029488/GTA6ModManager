@@ -17,8 +17,8 @@ use crate::net::{Net, unix};
 pub const ID: &str = "gta6mods";
 const SITEMAP: &str = "https://gta6-mods.io/hub-sitemap.xml";
 pub(super) const PAGES: &str = "https://gta6-mods.io/mods/";
-/// shortcut: only the first pages of the sitemap are read, raise it when the site outgrows this.
-const MOST: usize = 200;
+/// Safety limit only: the site publishes its whole list in the sitemap (209 mods on 2027-01-02).
+const MOST: usize = 1000;
 
 pub struct Gta6Mods;
 
@@ -228,6 +228,8 @@ mod tests {
         let p = pages(map);
         assert_eq!((p.len(), p[0].0.as_str()), (1, "https://gta6-mods.io/mods/real-handling"));
         assert!(p[0].1 > 1_700_000_000);
+        let many = (0..209).map(|n| format!("<url><loc>https://gta6-mods.io/mods/mod-{n}</loc></url>")).collect::<String>();
+        assert_eq!(pages(&many).len(), 209, "the sitemap is read past the old 200 entry limit");
 
         let page = |name: &str, kind: &str, author: &str| {
             let version = if author.contains("github") { "" } else { "1.0.0" };

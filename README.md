@@ -6,11 +6,11 @@
 
 - **作者**：孤独的狼
 - **QQ 群**：**1140207081**（GTA6 模组管理器交流群）
-- **版本**：2.7.6（完整更新日志见 [CHANGELOG.md](CHANGELOG.md)，软件内「更新日志」同步显示）
+- **版本**：2.7.8（完整更新日志见 [CHANGELOG.md](CHANGELOG.md)，软件内「更新日志」同步显示）
 - **许可**：MIT（见 [LICENSE](LICENSE)）
 - **仓库**：<https://github.com/xie2582029488/GTA6ModManager>
 
-> 当前进度：**2.7.6 已发布**（新增 CNF / LarpCity 启动器适配并部署 Americas Launcher CNF v2.5.5 + LarpCity v1.4.4；新增装逼网 zbfgta6.cn 模组来源；设置 → 关于新增 QQ 邮箱反馈 2582029488@qq.com；龙舌兰更新到 v2.0.0 并修复 v2 native VISE 镜像误报）。从 0.9.0 起提供 **Windows 安装包（NSIS）与自动更新**，到 [Releases](https://github.com/xie2582029488/GTA6ModManager/releases) 下载安装包即可；已安装的旧版本启动时会检查本仓库的 Release 并自动提示更新（自动更新默认开启）。
+> 当前进度：**2.7.8 已更新源码**（修复 GTA6-Mods.io sitemap 只读前 200 条导致尾部 8 个模组漏读，上限提高到 1000 条；修复 GitHub 来源每个主题只读第一页 100 条，现按 total_count 自动翻页读取全部；其他来源核对结果见更新日志；安装包待发布）。2.7.6 已发布（新增 CNF / LarpCity 启动器适配并部署 Americas Launcher CNF v2.5.5 + LarpCity v1.4.4；新增装逼网 zbfgta6.cn 模组来源；设置 → 关于新增 QQ 邮箱反馈 2582029488@qq.com；龙舌兰更新到 v2.0.0 并修复 v2 native VISE 镜像误报）。从 0.9.0 起提供 **Windows 安装包（NSIS）与自动更新**，到 [Releases](https://github.com/xie2582029488/GTA6ModManager/releases) 下载安装包即可；已安装的旧版本启动时会检查本仓库的 Release 并自动提示更新（自动更新默认开启）。
 
 ## 支持的启动器
 
@@ -204,6 +204,7 @@ src-tauri/
 
 | 版本 | 内容 |
 |---|---|
+| [2.7.8](CHANGELOG.md#278---2027-01-02) | 修复 GTA6-Mods.io sitemap 只读前 200 条（站点 209 条、尾部 8 个模组漏读），上限提高到 1000 条；修复 GitHub 来源每个主题只查第一页 100 条（三个查询实际 162/137/160 条），现按 total_count 自动翻页；核对 GTA6Mods.cn、装逼网、SixMods、GTA6-Mods.fr、LibertyCity、ViceMods、PortWatch、aVIary、GTAHub 均无抓取截断 |
 | [2.7.6](CHANGELOG.md#276---2027-01-02) | 新增 CNF / LarpCity 启动器适配并部署 Americas Launcher CNF v2.5.5 + LarpCity v1.4.4；新增装逼网 zbfgta6.cn 模组来源（站点 695 条、去重后约 693 个，默认开启）；设置 → 关于新增 QQ 邮箱反馈 2582029488@qq.com；龙舌兰更新到 v2.0.0 并修复 native VISE 镜像误报；核对 Suspect v3.3.1 / Vodka Continued 1.1.5 / LMB v0.9.1 / Shadder 无需额外适配 |
 | [2.7.2](CHANGELOG.md#272---2027-01-02) | 修复 Vre+ 只显示 891 个模组：改读站点完整在线列表 `api/mod-list433`（1560 + 20 = 1580 条），补全封面/分类/作者/版本/页面入口并放宽首次读取超时；默认数据目录迁到 `GTA6ModManager.exe` 同目录 `Data`（备份、图片与来源缓存、翻译缓存与术语表/手工译文、报告草稿、运行日志及设置/安装记录统一存放），首次升级自动迁移旧数据并重写绝对路径；版本号规则改为每项功能/修复 +0.0.1 |
 | [2.7.0](CHANGELOG.md#270---2027-01-02) | 模组市场每个来源 25 秒总超时与慢源缓存 8 秒；部分来源失败仍保存目录缓存并合并旧数据；内置 1200 条兜底模组快照与失败重试；修复 Vre+ 被跨来源去重误删（891 个模组完整显示）；所有模组来源默认开启；设置 → 关于新增卸载程序应用（可选删除设置/缓存/默认 Downloads）；默认下载目录改为管理器目录 Downloads；反馈记录页新增清除按钮；界面缩放新增自动模式、默认缩放改 90%；自动更新默认开启；修复导出个人资料包无效（补充 dialog:allow-save 权限）；修复放大界面时左下侧栏被裁切（侧栏主菜单独立滚动、底部固定显示） |

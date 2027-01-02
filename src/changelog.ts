@@ -5,6 +5,30 @@ export type Change = { version: string; date: string; notes: string };
 /** Newest first. `version` matches the build's version so the running version is shown first. */
 export const CHANGELOG: Change[] = [
   {
+    version: "2.7.8",
+    date: "2027-01-02",
+    notes: `**模组来源补全：GTA6-Mods.io 全量 sitemap · GitHub 搜索自动翻页 · 2.7.8**
+
+> 版本号规则：每 1 个功能或修复 +0.0.1 叠加。本轮 2 项修复 = 2.7.6 + 0.0.2 = **2.7.8**。
+
+## 一、修复 GTA6-Mods.io 只读取前 200 条 sitemap（1 项修复）
+1. **GTA6-Mods.io 模组列表截断修复**：站点 sitemap 已有 209 个模组页，旧代码固定只取前 200 条，尾部 \`cheats-unlocked\`、\`fuel-usage-control\`、\`instant-gas-station\`、\`skip-intro-video\`、\`limit-adjuster\`、\`mods-folder-loader\`、\`ktfcr-keep-the-fucking-car-running\`、\`percystar\` 等 8 个可展示模组完全没有读取（\`100-save-game\` 另按存档过滤）。现将上限提高到 1000 条，后续站点增长也不会被 200 条截断。版本 +0.0.1 → **2.7.7**。
+
+## 二、修复 GitHub 来源每个主题只读第一页 100 条（1 项修复）
+2. **GitHub 来源自动翻页读取完整搜索结果**：三个查询在站点上的实际 \`total_count\` 分别为 \`topic:gta6-mods\` 162、\`topic:vicehook\` 137、\`topic:vise+gta\` 160，旧代码每个查询只请求 \`per_page=100\` 的第一页，合计最多漏掉 159 条搜索结果。现按 \`total_count\` 自动翻页（每页 100 条、每个查询最多 10 页/GitHub 1000 条上限）；后续页遇到限流或错误时保留已读结果，不再因单页失败丢掉整个来源。版本 +0.0.1 → **2.7.8**。
+
+## 附：其他模组来源核对结果（无需改动）
+- **Vre+**：仍读取 \`api/mod-list433\` 完整列表（1581 条）。
+- **GTA6Mods.cn**：sitemap 331 条，市场 317 条直接显示 + 14 条作为重复项合并到其他来源，全部覆盖。
+- **装逼网 ZBFGTA6**：站点 695 条全部读取，市场去重后显示 691～693 条。
+- **SixMods**：站点 12 个模组全部读取，其中 2 个（LeonidaFPV、Pump & Dump）与其他来源重复而合并展示。
+- **GTA6-Mods.fr**：WordPress API 分 10 页共 1000 条，与站点 sitemap 的 10 个文件（每文件 100 个模组）吻合；显示 669 条为跨来源去重/过滤后的独有条目。
+- **LibertyCity / ViceMods**：完整抓取（LibertyCity 1111 条、ViceMods 883 条，已跳过存档/启动器/VIper 专用模组），市场直接显示数量较少是因为大量同名模组合并到更早的来源；ViceMods 另有 46 个 VIper 模组和 14 个启动器按规则跳过。
+- **PortWatch**：完整读取 \`data/mods.json\` 548 条；市场显示约 379 条是“无发布文件/未验证为 GTA VI/策略过滤”的结果。
+- **aVIary**：注册表与官网均为 641 条；PortWatch 已有同仓库条目的 252 条按同 UID 合并，其余再经同名/同作者去重后显示约 311 条，并非抓取截断。
+- **GTAHub**：按设计只收录人工挑选的 Keywright 1 个项目，不是整站目录。`,
+  },
+  {
     version: "2.7.6",
     date: "2027-01-02",
     notes: `**龙舌兰 v2.0.0 适配 · 新增 CNF 启动器适配并部署 · 新增装逼网 ZBFGTA6 模组来源 · QQ 邮箱反馈 · 2.7.6**
