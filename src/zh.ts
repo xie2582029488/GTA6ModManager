@@ -2463,7 +2463,7 @@ export const zh: Record<string, string> = {
   "Source name": "来源名称",
   "Address of the JSON list": "JSON 列表地址",
   "Nobody has reviewed a source you add yourself. Only add lists you trust: their names, texts and pictures are shown in Discover as written there.": "你自己添加的来源没有人审核过。只添加你信任的列表：它们提供的名称、文字和图片会原样显示在「模组市场」里。",
-  "On by default; turn it off in Settings, Mod sources if you do not want it. Vre+ publishes its Tequila mod list as one JSON file (vreone.cn/api/tequila/mods.json), with Chinese names and descriptions. The site's files are downloaded by hand: press Download on the mod's page and Palm does the rest.": "默认开启，可在设置 → 模组来源中关闭。Vre+ 把它的 Tequila 模组列表发布成一个 JSON 文件（vreone.cn/api/tequila/mods.json），带中文名称和简介。该站的文件需要手动下载：在模组页面点「下载」，剩下的交给管理器。",
+  "On by default; turn it off in Settings, Mod sources if you do not want it. Vre+ publishes its complete live mod list (author submissions, staff-curated and community mods) at vreone.cn/api/mod-list433, with Chinese names and descriptions. The site's files are downloaded by hand: press Download on the mod's page and Palm does the rest.": "默认开启，可在设置 → 模组来源中关闭。Vre+ 在 vreone.cn/api/mod-list433 发布完整在线模组列表（作者发布、站长整合与站友投稿），带中文名称和简介。该站的文件需要手动下载：在模组页面点「下载」，剩下的交给管理器。",
   "A source you added yourself. It must serve a JSON list shaped like Vre+'s (vreone.cn/api/tequila/mods.json). Nobody has reviewed it: check what you add.": "你自己添加的来源。它需要提供与 Vre+ 同格式的 JSON 列表（vreone.cn/api/tequila/mods.json）。没有人审核过它：请自行确认要添加的内容。",
   "Only the first 60 are shown. Type more of the name.": "仅显示前 60 个。请输入更完整的名称。",
   "The modpack server is not answering right now. Try again later.": "模组包服务器目前没有响应。请稍后再试。",

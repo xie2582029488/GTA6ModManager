@@ -19,3 +19,7 @@ signed.json
 # Built program and its backups
 *.exe
 *.exe.old*
+
+# Runtime data kept beside the built manager (backups, cache, translations, reports, logs, settings)
+/Data/
+/Data.migrating/

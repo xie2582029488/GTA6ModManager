@@ -87,7 +87,7 @@ export function StoragePanel() {
       <div className="row storage-head">
         <div>
           <h2>存储占用</h2>
-          <p className="soft">共占用 {size(total)}。清理只删除可再生成的缓存；备份与下载文件请自行确认后处理。</p>
+          <p className="soft">共占用 {size(total)}。备份、图片与来源缓存、翻译缓存/术语表、报告草稿和运行日志默认都保存在 GTA6ModManager.exe 同目录的 Data 文件夹下；清理只删除可再生成的缓存，备份与下载文件请自行确认后处理。</p>
         </div>
         <Button kind="quiet" icon={<RefreshCw size={14} />} onClick={load}>
           重新统计

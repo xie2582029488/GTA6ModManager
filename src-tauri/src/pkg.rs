@@ -395,7 +395,11 @@ pub fn cli() -> Option<i32> {
         }
         rest.remove(i);
     }
-    let data = std::env::var_os("APPDATA").map(PathBuf::from)?.join("app.gta6modmanager");
+    let data = crate::app::data_dir(|| {
+        let appdata = std::env::var_os("APPDATA").ok_or_else(|| anyhow::anyhow!("Windows did not say where APPDATA is"))?;
+        Ok(PathBuf::from(appdata).join("app.gta6modmanager"))
+    })
+    .ok()?;
     let set: crate::app::Settings = crate::fsx::read_json(&data.join("settings.json")).unwrap_or_default();
     let runner = set.runner_exe.as_deref().and_then(Path::parent).map(Path::to_path_buf);
     let game = set.game_dir.clone();

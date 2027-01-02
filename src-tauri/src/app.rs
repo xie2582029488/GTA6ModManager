@@ -40,7 +40,7 @@ use crate::{
     sets::{self, Sets},
     signin,
     transfer,
-    sources::{self, ModInfo, SourceInfo, facts::{self, Facts, IMAGE_HOSTS}, aviary, boards, forge, gta6mods, gta6modsfr},
+    sources::{self, ModInfo, SourceInfo, facts::{self, Facts, IMAGE_HOSTS}, aviary, boards, forge, gta6mods, gta6modsfr, jsonlist},
     txn::BackupSet,
 };
 
@@ -1271,8 +1271,22 @@ pub struct Catalogue {
 const SLOW_SOURCE_MS: u64 = 8000;
 /// One source may not hold the whole market longer than this; the others are shown without it.
 const SOURCE_WAIT_SECS: u64 = 25;
+/// Vre+'s complete list is several times larger than most sites' answers. Give its first read more time;
+/// afterwards the slow-source path serves it from cache.
+const VREONE_WAIT_SECS: u64 = 70;
 /// Reading a slow source's own saved copy should take no time at all.
 const SLOW_WAIT_SECS: u64 = 8;
+
+fn source_wait(id: &str) -> u64 {
+    if id == jsonlist::VREONE { VREONE_WAIT_SECS } else { SOURCE_WAIT_SECS }
+}
+
+/// The market hides other managers and launchers by policy, but Vre+'s site counts them among its
+/// live mods. Keep Vre+ entries all listed so the manager's count matches the site; install-time
+/// checks still refuse anything that is a program of its own.
+fn listed_on_market(m: &ModInfo) -> bool {
+    m.source == jsonlist::VREONE || !policy::unlisted(m)
+}
 
 async fn list_within<F>(secs: u64, fut: F) -> Result<sources::Listing>
 where
@@ -1301,7 +1315,8 @@ async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
     let (fast_own, slow_own): (Vec<_>, Vec<_>) = settings.custom_sources.iter().cloned().partition(|c| !(auto && known_slow.contains(&c.id)));
     let began = std::time::Instant::now();
     let read_fast = futures_util::future::join_all(fast_used.iter().map(|src| async move {
-        let list = list_within(SOURCE_WAIT_SECS, src.list(&s.net, fresh)).await;
+        let wait = source_wait(src.info().id);
+        let list = list_within(wait, src.list(&s.net, fresh)).await;
         (src.info().id.to_string(), list, began.elapsed().as_secs_f32())
     })).await;
     let read_own = futures_util::future::join_all(fast_own.iter().map(|c| async move {
@@ -1358,7 +1373,7 @@ async fn gather(s: &App, fresh: bool) -> (Vec<ModInfo>, Vec<SourceState>) {
         }
         match list {
             Ok(l) => {
-                for m in l.mods.into_iter().filter(|m| !policy::unlisted(m)) {
+                for m in l.mods.into_iter().filter(|m| listed_on_market(m)) {
                     // The first source to list a repository wins; PortWatch carries test results.
                     match mods.iter_mut().find(|o| o.uid == m.uid || gta6mods::same(&m, o)) {
                         None => mods.push(m),
@@ -1402,7 +1417,7 @@ pub(crate) async fn catalogue_now(s: &App, fresh: bool) -> Catalogue {
             fallback = sources::seed_catalogue();
             say(&s.data, &format!("No source could be read; showing the built-in list of {} mods", fallback.len()));
         }
-        fallback.retain(|m| !policy::unlisted(m) && (active.iter().any(|id| m.source == *id) || set.links.iter().any(|l| l.uid == m.uid)));
+        fallback.retain(|m| listed_on_market(m) && (active.iter().any(|id| m.source == *id) || set.links.iter().any(|l| l.uid == m.uid)));
         mods = fallback;
     }
     // A source that failed or timed out should not drop its mods from the list: keep what was saved before.
@@ -1410,7 +1425,7 @@ pub(crate) async fn catalogue_now(s: &App, fresh: bool) -> Catalogue {
     if !failed.is_empty() {
         let old: Vec<ModInfo> = s.net.recall::<Vec<ModInfo>>(KEPT);
         for m in old {
-            if failed.contains(&m.source) && !policy::unlisted(&m) && !mods.iter().any(|o| o.uid == m.uid) {
+            if failed.contains(&m.source) && listed_on_market(&m) && !mods.iter().any(|o| o.uid == m.uid) {
                 mods.push(m);
             }
         }
@@ -1474,7 +1489,7 @@ fn kept_now(s: &App) -> Option<Catalogue> {
     let used: Vec<_> = sources::all().iter().map(|x| x.info()).filter(|x| settings.uses(x)).map(|x| x.id).collect();
     let mut mods: Vec<ModInfo> = s.net.recall::<Vec<ModInfo>>(KEPT);
     // A source switched off since then may still be in the file, when another one did not answer.
-    let in_use = |m: &ModInfo| !policy::unlisted(m) && (used.iter().any(|id| m.source == *id) || settings.links.iter().any(|l| l.uid == m.uid));
+    let in_use = |m: &ModInfo| listed_on_market(m) && (used.iter().any(|id| m.source == *id) || settings.links.iter().any(|l| l.uid == m.uid));
     mods.retain(in_use);
     if mods.is_empty() {
         // Nothing saved yet: show the built-in list at once instead of an empty page.
@@ -5158,9 +5173,144 @@ impl App {
     }
 }
 
-/// The data folder: PALM_DATA keeps a second, separate set of data, for testing or a portable copy.
+/// Where this copy keeps its data by default: `<folder with GTA6ModManager.exe>\Data`.
+/// Backups, cache, translations, report drafts and logs all live under it, next to Downloads.
+fn portable_data_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.join("Data"))
+}
+
+/// Recursively copy a folder, leaving out the old process's lock file.
+fn copy_data_tree(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to).with_context(|| format!("Cannot create {}", to.display()))?;
+    for entry in fs::read_dir(from).with_context(|| format!("Cannot read {}", from.display()))? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == "busy.lock" {
+            continue;
+        }
+        let src = entry.path();
+        let dst = to.join(&name);
+        if entry.file_type()?.is_dir() {
+            copy_data_tree(&src, &dst)?;
+        } else if entry.file_type()?.is_file() {
+            fs::copy(&src, &dst).with_context(|| format!("Cannot copy {} to {}", src.display(), dst.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Replace a leading `old` folder in a path string, ignoring ASCII case as Windows does.
+fn replace_path_prefix(s: &str, old: &str, new: &str) -> Option<String> {
+    let mut chars = s.char_indices();
+    let mut end = 0usize;
+    for pc in old.chars() {
+        let (i, sc) = chars.next()?;
+        if !sc.eq_ignore_ascii_case(&pc) {
+            return None;
+        }
+        end = i + sc.len_utf8();
+    }
+    let rest = s.get(end..)?;
+    (rest.is_empty() || rest.starts_with('\\') || rest.starts_with('/')).then(|| format!("{new}{rest}"))
+}
+
+fn replace_json_paths(v: &mut serde_json::Value, old: &str, new: &str) -> bool {
+    match v {
+        serde_json::Value::String(s) => {
+            if let Some(next) = replace_path_prefix(s, old, new) {
+                *s = next;
+                true
+            } else {
+                false
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().fold(false, |changed, x| replace_json_paths(x, old, new) || changed),
+        serde_json::Value::Object(map) => map.values_mut().fold(false, |changed, x| replace_json_paths(x, old, new) || changed),
+        _ => false,
+    }
+}
+
+/// Rewrite saved absolute paths (install backups, translation backups, old default downloads) after a move.
+fn rewrite_migrated_paths(root: &Path, old: &Path, new: &Path) {
+    let (old, new) = (old.to_string_lossy().trim_end_matches(['\\', '/']).to_string(), new.to_string_lossy().trim_end_matches(['\\', '/']).to_string());
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if !path.is_file() || !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+            continue;
+        }
+        let Ok(mut value) = fsx::read_json::<serde_json::Value>(&path) else { continue };
+        if replace_json_paths(&mut value, &old, &new) {
+            if let Ok(bytes) = serde_json::to_vec_pretty(&value) {
+                let _ = fsx::write_atomic(&path, &bytes);
+            }
+        }
+    }
+}
+
+/// Move an older `%APPDATA%\app.gta6modmanager` data folder to `new` once.
+/// Own folders are copied onto the same drive first and renamed in one step, so a failed copy
+/// leaves the old folder untouched.
+fn migrate_legacy_data(old: &Path, new: &Path) -> Result<bool> {
+    if old == new || !old.is_dir() || new.join("settings.json").exists() {
+        return Ok(false);
+    }
+    if !fs::read_dir(old).into_iter().flatten().flatten().any(|e| e.file_name() != "busy.lock") {
+        return Ok(false);
+    }
+    if new.exists() {
+        let empty = fs::read_dir(new).into_iter().flatten().flatten().next().is_none();
+        if !empty {
+            bail!("{} already has files but no settings.json", new.display());
+        }
+        fs::remove_dir(new).with_context(|| format!("Cannot replace empty {}", new.display()))?;
+    }
+    // Same drive: the move is instant. Different drive: copy to a staging folder beside Data.
+    if fs::rename(old, new).is_ok() {
+        let _ = fs::remove_file(new.join("busy.lock"));
+        rewrite_migrated_paths(new, old, new);
+        return Ok(true);
+    }
+    let staging = new.with_file_name("Data.migrating");
+    if staging.exists() {
+        fs::remove_dir_all(&staging).with_context(|| format!("Cannot clear {}", staging.display()))?;
+    }
+    let copied = copy_data_tree(old, &staging).and_then(|_| {
+        rewrite_migrated_paths(&staging, old, new);
+        fs::rename(&staging, new).with_context(|| format!("Cannot finish moving data to {}", new.display()))
+    });
+    if let Err(e) = copied {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(e);
+    }
+    // The new copy is complete and in place. Old cache files that are still locked stay behind harmlessly.
+    let _ = fs::remove_dir_all(old);
+    Ok(true)
+}
+
+/// The data folder. By default it sits under the manager's own folder (`Data` beside the exe), so
+/// backups, caches, translations, reports and logs are all kept together with the app. `PALM_DATA`
+/// still selects a separate folder for tests or a portable copy.
 pub(crate) fn data_dir(standard: impl FnOnce() -> Result<PathBuf>) -> Result<PathBuf> {
-    std::env::var_os("PALM_DATA").map(PathBuf::from).map_or_else(standard, Ok)
+    if let Some(dir) = std::env::var_os("PALM_DATA") {
+        return Ok(PathBuf::from(dir));
+    }
+    let Some(portable) = portable_data_dir() else { return standard() };
+    let old = match standard() {
+        Ok(p) => p,
+        Err(_) => {
+            let _ = fs::create_dir_all(&portable);
+            return Ok(portable);
+        }
+    };
+    if old != portable && migrate_legacy_data(&old, &portable).is_err() {
+        // Never strand the app with an empty folder when the old data could not be moved.
+        return Ok(old);
+    }
+    match fs::create_dir_all(&portable) {
+        Ok(()) => Ok(portable),
+        Err(_) => Ok(old),
+    }
 }
 
 fn setup(app: &AppHandle) -> Result<()> {
@@ -6756,5 +6906,65 @@ mod tests {
         name_from_contents(t.path(), &mut i).unwrap();
         assert_eq!((i.name.as_str(), i.uid.as_str()), ("Nice", "file:a.b"));
         assert!(policy::refused(&i).is_some());
+    }
+}
+
+#[cfg(test)]
+mod data_migration_tests {
+    use super::*;
+
+    #[test]
+    fn a_legacy_data_folder_moves_beside_the_exe_and_rewrites_saved_paths() {
+        let t = tempfile::tempdir().unwrap();
+        let old = t.path().join("appdata/app.gta6modmanager");
+        let new = t.path().join("GTA6ModManager/Data");
+        for d in ["backups/change-1", "cache", "reports", "saves"] {
+            fs::create_dir_all(old.join(d)).unwrap();
+        }
+        fs::write(old.join("settings.json"), r#"{"downloadDir":"old"}"#).unwrap();
+        fs::write(old.join("palm.log"), "started").unwrap();
+        fs::write(old.join("busy.lock"), "").unwrap();
+        fs::write(old.join("backups/change-1/0000-a.asi"), "orig").unwrap();
+        let installed = serde_json::json!([
+            {"id":"m1","files":[{"path":"C:\\game\\mods\\a.asi","backup": old.join("backups/change-1/0000-a.asi").to_string_lossy()}]}
+        ]);
+        fsx::write_json(&old.join("installed.json"), &installed).unwrap();
+        fs::create_dir_all(new.parent().unwrap()).unwrap();
+
+        assert!(migrate_legacy_data(&old, &new).unwrap());
+        assert!(!old.exists(), "old folder is moved away");
+        assert!(!new.join("busy.lock").exists());
+        assert_eq!(fs::read_to_string(new.join("palm.log")).unwrap(), "started");
+        assert_eq!(fs::read_to_string(new.join("backups/change-1/0000-a.asi")).unwrap(), "orig");
+        assert!(new.join("cache").is_dir() && new.join("reports").is_dir() && new.join("saves").is_dir());
+        let moved: serde_json::Value = fsx::read_json(&new.join("installed.json")).unwrap();
+        let backup = moved[0]["files"][0]["backup"].as_str().unwrap();
+        assert!(backup.starts_with(&new.to_string_lossy().to_string()) && backup.ends_with("0000-a.asi") && backup.contains("backups"), "{backup}");
+        assert!(!migrate_legacy_data(&old, &new).unwrap(), "nothing left to move");
+    }
+
+    #[test]
+    fn path_prefix_matching_is_case_insensitive_and_stops_at_a_boundary() {
+        assert_eq!(
+            replace_path_prefix(r"c:\users\a\appdata\roaming\app.gta6modmanager\backups\x", r"C:\Users\A\AppData\Roaming\app.gta6modmanager", r"E:\GTA6ModManager\Data"),
+            Some(r"E:\GTA6ModManager\Data\backups\x".into())
+        );
+        assert_eq!(replace_path_prefix(r"c:\users\a\appdata\roaming\app.gta6modmanager2\x", r"C:\Users\A\AppData\Roaming\app.gta6modmanager", r"E:\Data"), None);
+        let mut v = serde_json::json!({"a":[{"backup":"C:\\old\\backups\\x"}], "other":"C:\\oldx\\a"});
+        assert!(replace_json_paths(&mut v, r"C:\old", r"D:\new"));
+        assert_eq!(v["a"][0]["backup"], r"D:\new\backups\x");
+        assert_eq!(v["other"], r"C:\oldx\a");
+    }
+
+    #[test]
+    fn an_existing_newer_data_folder_is_not_overwritten() {
+        let t = tempfile::tempdir().unwrap();
+        let (old, new) = (t.path().join("old"), t.path().join("new"));
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(old.join("settings.json"), "{}").unwrap();
+        fs::write(new.join("settings.json"), "{}").unwrap();
+        assert!(!migrate_legacy_data(&old, &new).unwrap());
+        assert!(old.join("settings.json").exists());
     }
 }
